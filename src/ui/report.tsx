@@ -21,7 +21,7 @@ export function Report({ id }: { id: string }) {
   return <div className="wrap rep">
     <header className="rh"><div><Link to={`/runs/${run.kind}`} className="back"><Icon n="left" />Анализы</Link><h1>{run.title}</h1>
       <p className="meta"><span className="pill">{KIND[run.kind]}</span><span className="pill">{run.device === 'phone' ? 'Телефон' : 'Компьютер'}</span>{run.demo && <span className="pill blue">Учебный пример, данные выдуманы</span>}<span className="muted">{when(run.createdAt)}</span></p></div>
-      <div className="acts">{!api.showcase && (run.state === 'done' || run.state === 'failed') && <><button className="btn" onClick={() => void act(() => api.retry(id), q.reload)}><Icon n="history" />Повторить</button><button className="btn icon" aria-label="Удалить анализ" onClick={() => { if (confirm('Удалить анализ и его снимки?')) void act(() => api.remove(id), () => go('/runs')); }}><Icon n="trash" /></button></>}
+      <div className="acts">{!api.showcase && (run.state === 'done' || run.state === 'failed') && <><button className="btn" onClick={() => void act(async () => { const r = await api.retry(id); if (r.id !== id) go(`/run/${r.id}`); }, q.reload)}><Icon n="history" />Повторить</button><button className="btn icon" aria-label="Удалить анализ" onClick={() => { if (confirm('Удалить анализ и его снимки?')) void act(() => api.remove(id), () => go('/runs')); }}><Icon n="trash" /></button></>}
         {run.state === 'done' && (taken ? <Link to={`/brief/${id}`} className="btn primary"><Icon n="file" />Задание: {taken}</Link> : <button className="btn primary" disabled title="Сначала возьмите советы в задание"><Icon n="file" />Задание пусто</button>)}</div></header>
     {run.state === 'failed' && <section className="card pad fail"><h2>Разбор не получился</h2><p>{run.error}</p></section>}
     {(run.state === 'queued' || run.state === 'running') && <section className="card pad work" aria-live="polite"><h2>{run.stage || 'Идёт разбор'}</h2><p className="muted">Обычно это занимает меньше минуты. Страницу можно закрыть, разбор продолжится.</p><div className="track"><span /></div></section>}
@@ -68,14 +68,14 @@ function PageMap({ run, page, active, pick }: { run: Run; page: Screen; active: 
       : <p className="muted pad">Для этого шага не указана ссылка, поэтому снимка нет.</p>}</aside>;
 }
 
-function Pic({ run, shot, kind, label, open }: { run: Run; shot: Shot; kind: 'bad' | 'good'; label: string; open?: () => void }) {
+export function Pic({ run, shot, kind, label, open }: { run: { id: string }; shot: Shot; kind: 'bad' | 'good'; label: string; open?: () => void }) {
   const { api } = useApp(), p = (v: number, all: number) => `${v / all * 100}%`;
   const img = <span className="sh"><img src={api.file(run.id, shot.file)} width={shot.w} height={shot.h} alt={label} loading="lazy" />{shot.marks.map((m, i) => <i key={i} className={shot.gap ? 'gapline' : 'mark-box'} style={{ left: p(m.x, shot.w), top: p(m.y, shot.h), width: p(m.w, shot.w), height: shot.gap ? 0 : p(m.h, shot.h) }}>{shot.gap && <em>здесь пусто</em>}</i>)}</span>;
   return open ? <button className={`pb ${kind}`} onClick={open} aria-label={`${label}. Увеличить`}>{img}</button> : <div className={`pb ${kind}`}>{img}</div>;
 }
 const goodLabel = (f: Finding) => f.skipTo !== undefined ? 'Сразу следующий экран' : f.after && !f.after.marks.length ? 'Лишнее убрано' : '';
 
-function Pair({ run, f, open }: { run: Run; f: Finding; open?: () => void }) {
+export function Pair({ run, f, open }: { run: { id: string }; f: Finding; open?: () => void }) {
   return <div className={`pair${f.before.w > 500 ? ' wide' : ''}`}>
     <figure className="bad"><figcaption><Icon n="x" />Сейчас</figcaption><Pic run={run} shot={f.before} kind="bad" label={`Сейчас: ${f.title}`} open={open} /></figure>
     <figure className="good"><figcaption><Icon n="check" />Как лучше{goodLabel(f) && <span>{goodLabel(f)}</span>}</figcaption>{f.after ? <Pic run={run} shot={f.after} kind="good" label={`Как лучше: ${f.replace}`} open={open} /> : <div className="noshot"><p><b>Нужны ваши данные</b>Готовый вид не рисуем, чтобы ничего не выдумать. Что сделать, написано ниже.</p></div>}</figure></div>;
@@ -89,13 +89,14 @@ function Card({ run, f, decide, zoom, many }: { run: Run; f: Finding; decide: De
     <header><span className="pin">{f.n}</span><div><h3>{f.title}</h3><p className="meta"><span className={`lv ${f.level}`}>{LEVEL[f.level]}</span><span className="pill" title={cert[1]}>{cert[0]}</span>{f.by === 'ai' && <span className="pill blue">Claude</span>}<span className="muted">{[many && page.title, f.where !== page.title && f.where].filter(Boolean).join(', ')}</span></p></div></header>
     <Pair run={run} f={f} open={zoom} />
     <dl className="fix"><div className="rm"><dt><Icon n="minus" />Убрать</dt><dd>{f.remove}</dd></div><div className="add"><dt><Icon n="plus" />Заменить на</dt><dd>{f.replace}</dd></div><div className="why"><dt><Icon n="bulb" />Почему</dt><dd>{f.why}</dd></div></dl>
+    {f.facts?.map(x => <p key={x.text} className="fact"><Icon n="globe" /><span>{x.text} <a href={x.source.url} target="_blank" rel="noreferrer">{x.source.name}</a></span></p>)}
     <p className="ev">{f.evidence.map(([k, v]) => <span key={k}>{k}: <b>{v}</b></span>)}{f.factor && <span className="fac">{f.factor}</span>}</p>
     <footer><span className="src muted">{f.source ? <>Источник: <a href={f.source.url} target="_blank" rel="noreferrer">{f.source.name}</a></> : f.certainty === 'fact' ? 'Измерено на вашей странице' : 'Опыт практиков. Проверьте тестом'}</span>
       <button className="btn" onClick={() => { setAsked(true); decide(f, 'dismissed'); }}>Не подходит</button>
       {taken ? <button className="btn on" onClick={() => decide(f, 'new')} title="Убрать из задания"><Icon n="check" />В задании</button> : <button className="btn primary" onClick={() => decide(f, 'accepted')}><Icon n="plus" />Взять в задание</button>}</footer></article>;
 }
 
-function Zoom({ run, f, close }: { run: Run; f: Finding; close: () => void }) {
+export function Zoom({ run, f, close }: { run: { id: string }; f: Finding; close: () => void }) {
   const d = useRef<HTMLDialogElement>(null); useEffect(() => { d.current?.showModal(); }, []);
   return <dialog className="zoom" ref={d} onClose={close} onClick={e => { if (e.target === d.current) d.current?.close(); }} aria-label={f.title}><header><h2>{f.title}</h2><button className="btn icon" onClick={() => d.current?.close()} aria-label="Закрыть"><Icon n="x" /></button></header><Pair run={run} f={f} /></dialog>;
 }

@@ -1,20 +1,31 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Kind, Profile, Run, RunInput, Status } from '../engine/types';
+import type { Views } from '../admin/shared';
 
 export type Api = {
   runs: () => Promise<Run[]>; run: (id: string) => Promise<Run>;
   create: (b: RunInput | { demo: Kind }) => Promise<{ id: string }>;
-  retry: (id: string) => Promise<unknown>; remove: (id: string) => Promise<unknown>;
+  /** Возвращает номер разбора: уже оценённый не перезаписывается, вместо него запускается новый. */
+  retry: (id: string) => Promise<{ id: string }>; remove: (id: string) => Promise<unknown>;
   decide: (id: string, finding: string, status: Status, reason?: string | null) => Promise<unknown>;
   profile: () => Promise<Profile>; saveProfile: (p: Profile) => Promise<unknown>;
   file: (id: string, name: string) => string;
+  consent: () => Promise<Views['consents']>; saveConsent: (allowed: boolean) => Promise<Views['consents']>;
+  admin: { get: <K extends keyof Views>(view: K, params?: Record<string, string>) => Promise<Views[K]>; post: <T = unknown>(action: string, body?: object) => Promise<T> };
   /** Витрина: готовые примеры без сервера. */
   showcase?: boolean;
 };
-type Ctx = { api: Api; path: string; go: (to: string) => void; href: (to: string) => string; say: (t: string) => void };
+type Ctx = { api: Api; path: string; go: (to: string) => void; href: (to: string) => string; say: (t: string) => void; seat: { me: Views['me'] | null; error: string; reload: () => Promise<void> } };
 const C = createContext<Ctx | null>(null);
 export const useApp = () => useContext(C)!;
 export const Provider = C.Provider;
+
+/** Выполняет действие, показывает ошибку и не даёт нажать кнопку дважды. */
+export function useAct() {
+  const { say } = useApp(), [busy, set] = useState('');
+  const run = async (name: string, fn: () => Promise<unknown>, done?: string) => { if (busy) return false; set(name); try { await fn(); if (done) say(done); return true; } catch (e) { say(e instanceof Error ? e.message : 'Не получилось'); return false; } finally { set(''); } };
+  return { busy, run };
+}
 
 export function Link({ to, children, onClick, ...rest }: { to: string; children: ReactNode; className?: string; title?: string; onClick?: () => void; 'aria-current'?: 'page'; 'aria-label'?: string }) {
   const { go, href } = useApp();

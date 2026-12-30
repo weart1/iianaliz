@@ -1,12 +1,16 @@
-import type { Check, Draft, Finding, Profile, Result, RunInput, Scan, Screen } from './types';
+import { BASE, type Brain } from './brain';
+import type { Check, Draft, Finding, Profile, Result, RunInput, Scan, Screen, Usage } from './types';
 import { Live, openContext } from './capture';
 import { UserError, parseUrl } from './safety';
 import { advise, aiReady } from './ai';
-import { mismatch, pageOf, runRules, type Ctx } from './rules';
+import { factsFor, mismatch, pageOf, runRules, type Ctx } from './rules';
+import { aiKey, type Snap } from './replay';
 import { contactInputs, quizRules, type Step } from './quiz';
 import { worstStep } from './funnel';
 
-export type Opts = { dir: string; signal?: AbortSignal; onStage?: (s: string) => unknown };
+export type Opts = { dir: string; signal?: AbortSignal; onStage?: (s: string) => unknown; brain?: Brain; onSnap?: (s: Snap) => unknown };
+/** Всё, что нужно на каждом шаге разбора: версия ИИ, профиль рынка и то, что накопилось по дороге. */
+type Job = { profile: Profile; brain: Brain; stage: (s: string) => Promise<void>; snap: (s: Snap) => Promise<void>; ai: Result['ai']; usage?: Usage };
 const LEVEL = { high: 3, medium: 2, low: 1 }, MAX_STEPS = 24;
 type Item = { at: number; draft: Draft };
 
@@ -20,32 +24,36 @@ export async function analyze(input: RunInput, profile: Profile, o: Opts): Promi
   try {
     const page = await ctx.newPage(); page.on('dialog', d => d.dismiss().catch(() => {})); ctx.on('page', p => { if (p !== page) p.close().catch(() => {}); });
     const live = new Live(page, o.dir, input.device);
-    return input.kind === 'quiz' ? await quiz(live, input, profile, stage) : await pages(live, input, profile, stage);
+    const job: Job = { profile, brain: o.brain ?? BASE, stage, snap: async s => { await o.onSnap?.(s); }, ai: 'off' };
+    return input.kind === 'quiz' ? await quiz(live, input, job) : await pages(live, input, job);
   } finally { await ctx.close().catch(() => {}); }
 }
 
-async function think(live: Live, scan: Scan, p: Profile, have: Draft[], state: { ai: Result['ai'] }) {
-  if (!aiReady() || state.ai === 'failed') return [];
-  try { const d = await advise(scan, live.image()!, p, have.map(h => h.title)); state.ai = 'ok'; return d; }
-  catch (e) { console.error('Разбор текста через Claude не удался:', e instanceof Error ? e.message : e); state.ai = 'failed'; return []; }
+async function think(live: Live, scan: Scan, have: Draft[], job: Job) {
+  if (!aiReady() || job.ai === 'failed') return [];
+  try {
+    const r = await advise({ scan, image: live.image()!, profile: job.profile, found: have.map(h => h.title), brain: job.brain }), u = job.usage ?? { input: 0, output: 0, usd: 0 };
+    job.ai = 'ok'; job.usage = { input: u.input + r.usage.input, output: u.output + r.usage.output, usd: u.usd + r.usage.usd }; return r.drafts;
+  } catch (e) { console.error('Разбор текста через Claude не удался:', e instanceof Error ? e.message : e); job.ai = 'failed'; return []; }
 }
 
-function finish(raw: (Omit<Finding, 'n'> & { rank: number })[], screens: Screen[], checks: Check[], ai: Result['ai'], notes: string[]): Result {
+function finish(raw: (Omit<Finding, 'n'> & { rank: number })[], screens: Screen[], checks: Check[], job: Job, notes: string[]): Result {
   const sorted = raw.sort((a, b) => b.rank - a.rank || a.screen - b.screen || a.box.y - b.box.y);
-  return { screens, findings: sorted.map(({ rank: _, ...f }, i) => ({ ...f, n: i + 1 })), checks, ready: ready(checks), ai, notes };
+  return { screens, findings: sorted.map(({ rank: _, ...f }, i) => ({ ...f, n: i + 1 })), checks, ready: ready(checks), ai: job.ai, notes, version: job.brain.version, usage: job.usage };
 }
 
-async function shoot(live: Live, scan: Scan, items: Item[], n: number, share = 0) {
+async function shoot(live: Live, scan: Scan, items: Item[], n: number, job: Job, share = 0) {
   const out: (Omit<Finding, 'n'> & { rank: number })[] = [];
   for (const { draft } of items) {
     const id = `s${n}-${out.length + 1}`, pic = await live.compare(draft, id); if (!pic) continue;
-    const { targets: _t, patch: _p, frame: _f, ...rest } = draft; out.push({ ...rest, id, screen: n, status: 'new', where: place(scan, draft), ...pic, rank: LEVEL[draft.level] * (1 + 2 * share) + (draft.rule === 'overlay' ? .5 : 0) });
+    const { targets, patch: _p, frame: _f, ...rest } = draft, facts = factsFor(draft.rule, job.profile, job.brain.facts), key = draft.by === 'ai' ? aiKey(n, scan.els.find(e => e.id === targets[0])?.text ?? '') : `${draft.rule}@${n}`;
+    out.push({ ...rest, ...(facts.length ? { facts } : {}), key, id, screen: n, status: 'new', where: place(scan, draft), ...pic, rank: LEVEL[draft.level] * (1 + 2 * share) + (draft.rule === 'overlay' ? .5 : 0) });
   }
   return out;
 }
 
-async function pages(live: Live, input: RunInput, profile: Profile, stage: (s: string) => Promise<void>): Promise<Result> {
-  const screens: Screen[] = [], checks: Check[] = [], raw: Awaited<ReturnType<typeof shoot>> = [], state: { ai: Result['ai'] } = { ai: 'off' }, notes: string[] = [];
+async function pages(live: Live, input: RunInput, job: Job): Promise<Result> {
+  const screens: Screen[] = [], checks: Check[] = [], raw: Awaited<ReturnType<typeof shoot>> = [], notes: string[] = [], { profile, stage, brain: { tune } } = job;
   const worst = input.kind === 'funnel' ? worstStep(input.steps.map(s => s.visits)) : null; let prev: Ctx | null = null;
   for (const [n, s] of input.steps.entries()) {
     if (!s.url.trim()) { screens.push({ n, title: s.title || `Шаг ${n + 1}`, url: '', file: '', w: 0, h: 0, view: 0, visits: s.visits, role: 'step' }); prev = null; continue; }
@@ -54,13 +62,13 @@ async function pages(live: Live, input: RunInput, profile: Profile, stage: (s: s
     screens.push({ n, title: s.title || scan.title || url, url, ...pic, view: scan.view, visits: s.visits, role: 'step' });
     if (scan.h > 8000) notes.push(`Страница «${s.title || scan.title}» очень длинная: разобраны первые 8 000 пикселей.`);
     await stage(`${label}ищем проблемы`);
-    const c: Ctx = { scan, profile, device: input.device, page: pageOf(scan, n === 0) }, r = runRules(c), found = [...r.drafts]; checks.push(...r.checks);
-    if (prev) { const m = mismatch(prev, c); checks.push({ rule: 'promise', name: 'Страницы продолжают друг друга', weight: 2, ok: !m }); if (m && !found.some(f => f.rule === 'headline')) found.push(m); }
-    if (aiReady()) { await stage(`${label}Claude читает текст`); found.push(...await think(live, scan, profile, found, state)); }
+    const c: Ctx = { scan, profile, device: input.device, page: pageOf(scan, n === 0), tune }, r = runRules(c), found = [...r.drafts]; checks.push(...r.checks.map(x => ({ ...x, at: n }))); await job.snap({ n, page: c.page, scan });
+    if (prev && !tune.promise?.off) { const m = mismatch(prev, c); if (m && tune.promise?.level) m.level = tune.promise.level; checks.push({ rule: 'promise', name: 'Страницы продолжают друг друга', weight: 2, ok: !m, at: n }); if (m && !found.some(f => f.rule === 'headline')) found.push(m); }
+    if (aiReady()) { await stage(`${label}Claude читает текст`); found.push(...await think(live, scan, found, job)); }
     await stage(`${label}рисуем, как исправить`);
-    raw.push(...await shoot(live, scan, found.map(draft => ({ at: n, draft })), n, worst && worst.at === n ? worst.share : 0)); prev = c;
+    raw.push(...await shoot(live, scan, found.map(draft => ({ at: n, draft })), n, job, worst && worst.at === n ? worst.share : 0)); prev = c;
   }
-  return finish(raw, screens, checks, state.ai, notes);
+  return finish(raw, screens, checks, job, notes);
 }
 
 /** Проходит квиз первым вариантом ответа. Контакты не заполняет и формы не отправляет. */
@@ -90,20 +98,20 @@ export function remap(d: Draft, was: Step, now: Step): Draft | null {
   return { ...d, targets: d.targets.map(t => map.get(t)!), frame: d.frame?.map(t => map.get(t)!), patch: d.patch.map(p => ({ ...p, el: map.get(p.el)! })) };
 }
 
-async function quiz(live: Live, input: RunInput, profile: Profile, stage: (s: string) => Promise<void>): Promise<Result> {
-  const url = parseUrl(input.steps[0].url).href, steps: Step[] = [], screens: Screen[] = [], state: { ai: Result['ai'] } = { ai: 'off' }, items: Item[] = [], common: Check[] = [];
+async function quiz(live: Live, input: RunInput, job: Job): Promise<Result> {
+  const { profile, stage, brain: { tune } } = job, url = parseUrl(input.steps[0].url).href, steps: Step[] = [], screens: Screen[] = [], items: Item[] = [], common: Check[] = [];
   await walk(live, url, async (s, i) => {
-    await stage(`Проходим квиз: экран ${i + 1}`); steps.push(s); const pic = await live.whole(`screen-${i}.webp`), q = steps.filter(x => x.role === 'question').length;
+    await stage(`Проходим квиз: экран ${i + 1}`); steps.push(s); await job.snap({ n: i, page: 'quiz', ...s }); const pic = await live.whole(`screen-${i}.webp`), q = steps.filter(x => x.role === 'question').length;
     screens.push({ n: i, title: { start: 'Начало', question: `Вопрос ${q}`, contact: 'Контакты', result: 'Результат' }[s.role], url, ...pic, view: s.scan.view, visits: null, role: s.role });
-    const r = runRules({ scan: s.scan, profile, device: input.device, page: 'quiz' }, items.map(x => x.draft.rule)); r.drafts.forEach(draft => items.push({ at: i, draft }));
+    const r = runRules({ scan: s.scan, profile, device: input.device, page: 'quiz', tune }, items.map(x => x.draft.rule)); r.drafts.forEach(draft => items.push({ at: i, draft }));
     for (const c of r.checks) { const old = common.find(x => x.rule === c.rule); if (old) old.ok &&= c.ok; else common.push(c); }
   });
   if (!steps.some(s => s.role === 'question')) throw new UserError('Не нашли вопросов на этой странице. Дайте ссылку прямо на первый экран квиза');
-  const r = quizRules(steps, profile); items.push(...r.drafts); const raw: Awaited<ReturnType<typeof shoot>> = [], last = Math.max(...items.map(x => x.at), 0), later: { at: number; to: number }[] = [];
+  const r = quizRules(steps, profile, tune); items.push(...r.drafts); const raw: Awaited<ReturnType<typeof shoot>> = [], last = Math.max(...items.map(x => x.at), 0), later: { at: number; to: number }[] = [];
   if (items.length) await walk(live, url, async (s, i) => {
     if (i > last + 1) return false; await stage(`Рисуем, как исправить: экран ${i + 1}`);
-    const mine = items.filter(x => x.at === i).flatMap(x => { const draft = remap(x.draft, steps[i], s); return draft ? [{ ...x, draft }] : []; }); mine.forEach(x => { if (x.draft.skipTo !== undefined) later.push({ at: i, to: x.draft.skipTo }); }); raw.push(...await shoot(live, s.scan, mine, i));
+    const mine = items.filter(x => x.at === i).flatMap(x => { const draft = remap(x.draft, steps[i], s); return draft ? [{ ...x, draft }] : []; }); mine.forEach(x => { if (x.draft.skipTo !== undefined) later.push({ at: i, to: x.draft.skipTo }); }); raw.push(...await shoot(live, s.scan, mine, i, job));
     for (const w of later.filter(w => w.to === i)) for (const f of raw.filter(f => f.screen === w.at && f.skipTo === i)) f.after = await live.topOf(`${f.id}-b.webp`, f.before.h);
   });
-  return finish(raw, screens, [...common, ...r.checks], state.ai, r.notes);
+  return finish(raw, screens, [...common, ...r.checks], job, r.notes);
 }

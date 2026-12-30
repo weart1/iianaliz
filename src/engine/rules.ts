@@ -1,3 +1,4 @@
+import type { Brain, Tunes } from './brain';
 import type { Check, Device, Draft, El, Op, Profile, Scan, Source } from './types';
 import { SAY, langOf, load, num, overlap, plural, priceText, quote, similar, words, type Lang } from './words';
 
@@ -13,8 +14,10 @@ export const SRC = {
 } satisfies Record<string, Source>;
 
 export type Page = 'landing' | 'product' | 'cart' | 'checkout' | 'quiz';
-export type Ctx = { scan: Scan; profile: Profile; device: Device; page: Page };
-type Rule = { id: string; name: string; weight: number; on: Page[]; run: (c: Ctx) => Omit<Draft, 'rule'> | null };
+export type Ctx = { scan: Scan; profile: Profile; device: Device; page: Page; tune?: Tunes };
+/** Порог проверки. Его можно менять в новой версии, если проверенные примеры показывают, что так точнее. */
+export type Limit = { name: string; unit: string; value: number; min: number; max: number; step: number };
+type Rule = { id: string; name: string; weight: number; on: Page[]; limit?: Limit; run: (c: Ctx) => Omit<Draft, 'rule'> | null };
 
 const VAGUE = /^(отправить|подробнее|узнать больше|читать далее|далее|жми|нажмите|кликните|ок|ok|submit|send|click here|learn more|read more|more|wyślij|więcej|dowiedz się więcej)[.!]?$/i;
 const MONEY = /\d[\d\s.,]*\s?(₽|руб|\$|€|£|zł|₴|₸|eur|usd|pln|byn)|(\$|€|£)\s?\d/i;
@@ -29,6 +32,7 @@ const LANG: [RegExp, Lang][] = [[/рус|russ/i, 'ru'], [/англ|engl/i, 'en']
 /** Приводит знак или код валюты к одному виду: «руб» и «₽» это одно и то же. */
 const coin = (s: string) => /₽|руб|rub/i.test(s) ? '₽' : /\$|usd/i.test(s) ? '$' : /€|eur/i.test(s) ? '€' : /£|gbp/i.test(s) ? '£' : /zł|pln/i.test(s) ? 'zł' : /₴|uah|грн/i.test(s) ? '₴' : /₸|kzt/i.test(s) ? '₸' : '';
 
+const lim = (c: Ctx, id: string) => c.tune?.[id]?.limit ?? LIMITS[id].value;
 const main = (c: Ctx) => c.scan.els.filter(e => !e.fixed && !e.nav);
 /** Поля, куда человек вписывает свои данные. Строка поиска сюда не входит. */
 const fields = (c: Ctx) => main(c).filter(e => e.role === 'input' && e.type !== 'search' && !SEARCH.test(e.name) && !SEARCH.test(e.text));
@@ -62,18 +66,18 @@ export const RULES: Rule[] = [
       evidence: [['Когда появляется', 'сразу после загрузки']], targets: [scan.overlay], patch: [{ op: 'hide', el: scan.overlay }] };
   } },
 
-  { id: 'headline', name: 'Заголовок объясняет, что вы продаёте', weight: 3, on: ['landing'], run: c => {
-    const h = h1Of(c), p = c.profile, n = h ? words(h.text).length : 0;
+  { id: 'headline', name: 'Заголовок объясняет, что вы продаёте', weight: 3, on: ['landing'], limit: { name: 'Самый длинный заголовок', unit: 'слов', value: 14, min: 8, max: 22, step: 1 }, run: c => {
+    const max = lim(c, 'headline'), h = h1Of(c), p = c.profile, n = h ? words(h.text).length : 0;
     if (!h) {
       const first = main(c)[0]; if (!first) return null;
       return { certainty: 'fact', level: 'high', title: 'На странице нет главного заголовка', remove: 'Первый экран без ответа на вопрос «что это»', replace: p.offer ? quote(p.offer) : 'Заголовок: что это, для кого и какой результат', why: 'По заголовку человек решает, остаться или уйти.', evidence: [['Заголовков первого уровня', '0']], targets: [first.id], patch: p.offer ? [{ op: 'insert', el: first.id, where: 'before', type: 'price', value: p.offer }] : [] };
     }
     const unclear = p.product && overlap(h.text, `${p.product} ${p.offer}`) === 0;
-    if (!unclear && n <= 14) return null;
+    if (!unclear && n <= max) return null;
     return { certainty: 'inference', level: unclear ? 'high' : 'medium', title: unclear ? 'По заголовку непонятно, что вы продаёте' : 'Заголовок слишком длинный',
       remove: quote(h.text), replace: p.offer ? quote(p.offer) : 'Одна фраза: что это, для кого и какой результат',
       why: unclear ? 'Красивая фраза подошла бы любому бизнесу. Человек должен за пару секунд узнать свой товар и свою выгоду.' : 'Длинную фразу пробегают глазами и теряют главное.',
-      evidence: unclear ? [['Слов о товаре в заголовке', '0'], ['Ваш товар', p.product]] : [['Слов в заголовке', String(n)], ['Ориентир', 'до 14']],
+      evidence: unclear ? [['Слов о товаре в заголовке', '0'], ['Ваш товар', p.product]] : [['Слов в заголовке', String(n)], ['Ориентир', `до ${max}`]],
       factor: p.audience ? `Аудитория: ${p.audience}` : undefined, targets: [h.id], patch: p.offer ? [{ op: 'text', el: h.id, value: p.offer }] : [] };
   } },
 
@@ -86,10 +90,10 @@ export const RULES: Rule[] = [
       evidence: [['До первой кнопки', `${num(first.y / view, 1)} экрана прокрутки`]], source: SRC.fold, targets: [after.id], patch: [{ op: 'insert', el: after.id, where: 'after', type: 'button', value: text, like: mainAction(c)?.id }] };
   } },
 
-  { id: 'one-action', name: 'На экране один главный призыв', weight: 2, on: ['landing', 'product', 'cart'], run: c => {
+  { id: 'one-action', name: 'На экране один главный призыв', weight: 2, on: ['landing', 'product', 'cart'], limit: { name: 'Сколько кнопок рядом уже много', unit: 'кнопок', value: 3, min: 2, max: 6, step: 1 }, run: c => {
     const groups = new Map<string, El[]>(); actions(c).filter(a => a.h >= 28).forEach(a => { if (!c.scan.els.some(e => e.role === 'input' && e.form && e.form === a.form)) groups.set(a.block, [...(groups.get(a.block) ?? []), a]); });
     for (const g of groups.values()) {
-      const near = g.filter(a => Math.abs(a.y - g[0].y) < 320), names = new Set(near.map(a => a.text)); if (names.size < 3 || names.size > 6) continue;
+      const near = g.filter(a => Math.abs(a.y - g[0].y) < 320), names = new Set(near.map(a => a.text)); if (names.size < lim(c, 'one-action') || names.size > 6) continue;
       const keep = near.find(a => a.filled && !VAGUE.test(a.text)) ?? near[0], rest = near.filter(a => a !== keep);
       return { certainty: 'inference', level: 'medium', title: `Рядом ${plural(names.size, 'кнопка', 'кнопки', 'кнопок')}, и непонятно, какая главная`, remove: rest.map(a => quote(a.text)).join(', '), replace: `Оставить одну кнопку: ${quote(keep.text)}`,
         why: 'Когда вариантов несколько, человек выбирает, что нажать, вместо того чтобы нажать.', evidence: [['Кнопок рядом', String(names.size)]], targets: rest.map(a => a.id), frame: [keep.id], patch: rest.map(a => ({ op: 'hide' as const, el: a.id })) };
@@ -119,8 +123,8 @@ export const RULES: Rule[] = [
     return { certainty: 'fact', level: 'high', title: 'Цена указана в чужой валюте', remove: quote(e.text, 60), replace: `Цена в ${c.profile.currency}. Сумму поставьте сами, курс мы не угадываем`, why: 'Человек вынужден пересчитывать и ждать, сколько на самом деле спишет банк.', evidence: [['Валюта на странице', there], ['Валюта рынка', c.profile.currency]], factor: c.profile.country ? `Страна: ${c.profile.country}` : undefined, targets: [e.id], patch: [] };
   } },
 
-  { id: 'afford', name: 'Высокая цена объяснена', weight: 2, on: ['landing', 'product'], run: c => {
-    const l = load(c.profile), at = mainAction(c); if (l === null || l < 10 || !at || /рассрочк|частями|в кредит|installment|pay later|raty|klarna|blik później/i.test(c.scan.text)) return null;
+  { id: 'afford', name: 'Высокая цена объяснена', weight: 2, on: ['landing', 'product'], limit: { name: 'С какой доли дохода цена высокая', unit: '%', value: 10, min: 4, max: 30, step: 2 }, run: c => {
+    const l = load(c.profile), at = mainAction(c); if (l === null || l < lim(c, 'afford') || !at || /рассрочк|частями|в кредит|installment|pay later|raty|klarna|blik później/i.test(c.scan.text)) return null;
     return { certainty: 'inference', level: l >= 25 ? 'high' : 'medium', title: `Цена занимает ${num(l)}% месячного дохода, и это никак не смягчено`, remove: 'Большая сумма без вариантов оплаты', replace: 'Рассрочка, меньший пакет или пробный период рядом с кнопкой. Выберите то, что вы правда готовы предложить', why: 'Для вашей аудитории это заметная покупка. Без способа начать с малого человек откладывает решение.', evidence: [['Доля дохода', `${num(l, 1)}%`], ['Слов о рассрочке', '0']], factor: `Платёжеспособность: ${num(l, 1)}% месячного дохода сегмента`, targets: [at.id], patch: [] };
   } },
 
@@ -130,10 +134,10 @@ export const RULES: Rule[] = [
     return { certainty: 'inference', level: 'medium', title: 'Нет ни одного доказательства от покупателей', remove: f ? 'Просьба оставить данные без единого отзыва рядом' : 'Предложение без единого отзыва рядом', replace: `Один-два настоящих отзыва с именем и фото прямо перед ${f ? 'формой' : 'этим предложением'}`, why: 'Словам другого покупателя верят больше, чем обещаниям продавца. Рядом с решением они отвечают на последнее сомнение.', evidence: [['Отзывов, оценок и гарантий', '0']], targets: [head.id], patch: [{ op: 'insert', el: head.id, where: 'before', type: 'placeholder', value: SAY[langOf(c.scan)].review }] };
   } },
 
-  { id: 'form', name: 'Форма просит только нужное', weight: 3, on: ['landing', 'product', 'checkout'], run: c => {
+  { id: 'form', name: 'Форма просит только нужное', weight: 3, on: ['landing', 'product', 'checkout'], limit: { name: 'Сколько полей ещё не много', unit: 'полей', value: 4, min: 2, max: 8, step: 1 }, run: c => {
     const inputs = fields(c).filter(e => !['checkbox', 'radio'].includes(e.type)); const id = inputs.find(e => e.form)?.form ?? '';
     const f = inputs.filter(e => e.form === id && !['password'].includes(e.type)); const isMail = (e: El) => e.type === 'email' || /mail|почт/i.test(e.name + e.text), isTel = (e: El) => e.type === 'tel' || /телефон|phone|tel/i.test(e.name + e.text), isName = (e: El) => /^(ваше )?(имя|name|imię)/i.test(e.text) || /^name$/i.test(e.name);
-    const extra = c.page === 'checkout' ? f.filter(e => EXTRA.test(e.text + ' ' + e.name)) : f.length > 4 ? f.filter(e => e !== (f.find(isMail) ?? f.find(isTel)) && e !== f.find(isName)) : [];
+    const extra = c.page === 'checkout' ? f.filter(e => EXTRA.test(e.text + ' ' + e.name)) : f.length > lim(c, 'form') ? f.filter(e => e !== (f.find(isMail) ?? f.find(isTel)) && e !== f.find(isName)) : [];
     if (!extra.length) return null;
     return { certainty: 'inference', level: c.page === 'checkout' ? 'medium' : 'high', title: `Форма просит ${plural(f.length, 'поле', 'поля', 'полей')}, нужно ${f.length - extra.length}`, remove: extra.map(e => quote(e.text || e.name)).join(', '), replace: `Оставить: ${f.filter(e => !extra.includes(e)).map(e => (e.text || e.name).toLowerCase()).join(', ')}. Остальное спросить после заказа`,
       why: 'Каждое лишнее поле это ещё одна причина отложить. ' + (c.page === 'checkout' ? 'Среднее оформление заказа почти вдвое длиннее, чем нужно.' : 'Чтобы ответить человеку, хватит имени и одного контакта.'), evidence: [['Полей сейчас', String(f.length)], ['Можно убрать', String(extra.length)]], source: c.page === 'checkout' ? SRC.fields : undefined, targets: extra.map(e => e.id), frame: around(c, f), patch: extra.map(e => ({ op: 'hide' as const, el: e.id })) };
@@ -159,32 +163,44 @@ export const RULES: Rule[] = [
     return { certainty: 'hypothesis', level: 'medium', title: 'Срочность выглядит придуманной', remove: t.slice(0, 2).map(e => quote(e.text)).join(', '), replace: 'Настоящая дата и причина, например «Собираем заказы до пятницы». Если срока нет, ничего не писать', why: 'Мы не можем проверить, правда ли это. Если остаток или таймер ненастоящие, в ЕС это запрещённый приём, а покупатели перестают верить и остальному тексту.', evidence: [['Найдено', quote(t[0].text, 60)]], source: SRC.urgency, targets: t.map(e => e.id), patch: t.map(e => ({ op: 'hide' as const, el: e.id })) };
   } },
 
-  { id: 'wall', name: 'Текст легко пробежать глазами', weight: 1, on: ['landing', 'product'], run: c => {
-    const t = main(c).filter(e => e.role === 'text' && words(e.text).length > 45).sort((a, b) => b.text.length - a.text.length)[0]; if (!t) return null;
+  { id: 'wall', name: 'Текст легко пробежать глазами', weight: 1, on: ['landing', 'product'], limit: { name: 'Самый длинный абзац', unit: 'слов', value: 45, min: 25, max: 90, step: 5 }, run: c => {
+    const max = lim(c, 'wall'), t = main(c).filter(e => e.role === 'text' && words(e.text).length > max).sort((a, b) => b.text.length - a.text.length)[0]; if (!t) return null;
     const items = (t.text.match(/[^.!?]+[.!?]?/g) ?? []).map(s => s.trim()).filter(s => words(s).length > 2), short = [...items].sort((a, b) => a.length - b.length).slice(0, 4), list = items.filter(s => short.includes(s)).map(s => s.replace(/\.$/, ''));
-    return { certainty: 'inference', level: 'low', title: 'Важное утонуло в длинном абзаце', remove: `Сплошной текст: ${quote(t.text, 70)}`, replace: list.length > 1 ? `${plural(list.length, 'короткий пункт', 'коротких пункта', 'коротких пунктов')} из вашего же текста` : 'Три-четыре коротких пункта', why: 'На телефоне такой абзац занимает почти весь экран. Его пролистывают, и доводы остаются непрочитанными.', evidence: [['Слов подряд', String(words(t.text).length)], ['Ориентир', 'до 45']], targets: [t.id], patch: list.length > 1 ? [{ op: 'list', el: t.id, items: list }] : [] };
+    return { certainty: 'inference', level: 'low', title: 'Важное утонуло в длинном абзаце', remove: `Сплошной текст: ${quote(t.text, 70)}`, replace: list.length > 1 ? `${plural(list.length, 'короткий пункт', 'коротких пункта', 'коротких пунктов')} из вашего же текста` : 'Три-четыре коротких пункта', why: 'На телефоне такой абзац занимает почти весь экран. Его пролистывают, и доводы остаются непрочитанными.', evidence: [['Слов подряд', String(words(t.text).length)], ['Ориентир', `до ${max}`]], targets: [t.id], patch: list.length > 1 ? [{ op: 'list', el: t.id, items: list }] : [] };
   } },
 
-  { id: 'contrast', name: 'Текст хорошо видно', weight: 2, on: ['landing', 'product', 'cart', 'checkout', 'quiz'], run: c => {
-    const need = (e: El) => e.size >= 24 || (e.size >= 18.7 && e.weight >= 700) ? 3 : 4.5;
-    const bad = c.scan.els.filter(e => !e.fixed && e.role !== 'image' && e.role !== 'input' && e.text && e.contrast !== null && e.contrast < need(e) * .92); if (!bad.length) return null;
+  { id: 'contrast', name: 'Текст хорошо видно', weight: 2, on: ['landing', 'product', 'cart', 'checkout', 'quiz'], limit: { name: 'С какой доли нормы WCAG текст бледный', unit: '%', value: 92, min: 60, max: 100, step: 4 }, run: c => {
+    const part = lim(c, 'contrast') / 100, need = (e: El) => e.size >= 24 || (e.size >= 18.7 && e.weight >= 700) ? 3 : 4.5;
+    const bad = c.scan.els.filter(e => !e.fixed && e.role !== 'image' && e.role !== 'input' && e.text && e.contrast !== null && e.contrast < need(e) * part); if (!bad.length) return null;
     const worth = (e: El) => (need(e) / (e.contrast ?? 21) - 1) * 4 + (e.role === 'action' ? 1 : 0) + (MONEY.test(e.text) ? 2 : 0) + (e.nav ? -3 : 0), top = [...bad].sort((a, b) => worth(b) - worth(a))[0];
     const group = bad.filter(e => e.block === top.block && Math.abs(e.y - top.y) < 560).slice(0, 14);
     const fix = (e: El): Op => ({ op: 'style', el: e.id, css: e.role === 'action' && e.filled ? (lightBg(e.bg) ? { color: '#111111' } : { color: '#ffffff', 'background-color': '#1d1d1d' }) : { color: lightBg(e.bg) ? '#2b2b2b' : '#ffffff' } });
     return { certainty: 'fact', level: (top.role === 'action' || MONEY.test(top.text)) && (top.contrast ?? 21) < 3 ? 'high' : 'medium', title: top.role === 'action' ? 'Текст на кнопке плохо видно' : (top.contrast ?? 21) < 2 ? 'Важный текст почти не видно' : 'Бледный текст плохо видно', remove: `Бледный цвет ${top.color} на фоне ${top.bg}`, replace: `Тёмный текст с контрастом не ниже ${num(need(top), 1)}`.replace('Тёмный', lightBg(top.bg) ? 'Тёмный' : 'Светлый'), why: 'На солнце и на старом телефоне такой текст пропадает. Человек не увидит условие или решит, что его прячут.', evidence: [['Контраст', num(top.contrast ?? 0, 1)], ['Норма', `от ${num(need(top), 1)}`], ['Таких мест', String(bad.length)]], source: SRC.contrast, targets: group.map(e => e.id), patch: group.map(fix) };
   } },
 
-  { id: 'tap', name: 'По кнопкам легко попасть пальцем', weight: 1, on: ['landing', 'product', 'cart', 'checkout', 'quiz'], run: c => {
-    if (c.device !== 'phone') return null; const bad = actions(c).filter(a => a.h < 40); if (!bad.length) return null; const low = bad.reduce((a, b) => a.h < b.h ? a : b), group = bad.filter(a => a.block === low.block && Math.abs(a.y - low.y) < 300).slice(0, 6);
+  { id: 'tap', name: 'По кнопкам легко попасть пальцем', weight: 1, on: ['landing', 'product', 'cart', 'checkout', 'quiz'], limit: { name: 'Самая низкая удобная кнопка', unit: 'px', value: 40, min: 24, max: 48, step: 2 }, run: c => {
+    if (c.device !== 'phone') return null; const bad = actions(c).filter(a => a.h < lim(c, 'tap')); if (!bad.length) return null; const low = bad.reduce((a, b) => a.h < b.h ? a : b), group = bad.filter(a => a.block === low.block && Math.abs(a.y - low.y) < 300).slice(0, 6);
     return { certainty: 'fact', level: low.h < 24 ? 'medium' : 'low', title: 'В кнопку трудно попасть пальцем', remove: `Высота ${low.h} px`, replace: 'Высота от 44 px и отступ между кнопками', why: 'Промахи раздражают и открывают не ту страницу. 24 px это минимум стандарта, 44 px его усиленная норма.', evidence: [['Высота', `${low.h} px`], ['Таких кнопок', String(bad.length)]], source: SRC.target, targets: group.map(a => a.id), patch: group.map(a => ({ op: 'style' as const, el: a.id, css: { 'min-height': '48px', padding: '12px 20px', 'box-sizing': 'border-box', 'font-size': `${Math.max(16, a.size)}px`, display: 'inline-flex', 'align-items': 'center', 'justify-content': 'center' } })) };
   } }
 ];
 
+/** Проверки, у которых нет отдельного правила в списке выше: они смотрят на квиз целиком или на пару страниц. */
+export const EXTRA_RULES: { id: string; name: string; limit?: Limit }[] = [
+  { id: 'promise', name: 'Страницы продолжают друг друга' },
+  { id: 'quiz-time', name: 'Сказано, сколько это займёт' }, { id: 'quiz-progress', name: 'Видно, сколько осталось' }, { id: 'quiz-twins', name: 'Вопросы не повторяются' },
+  { id: 'quiz-length', name: 'Вопросов не слишком много', limit: { name: 'Самый длинный квиз', unit: 'вопросов', value: 7, min: 4, max: 14, step: 1 } },
+  { id: 'quiz-options', name: 'Вариантов ответа не слишком много', limit: { name: 'Сколько вариантов ещё не много', unit: 'вариантов', value: 6, min: 4, max: 12, step: 1 } },
+  { id: 'quiz-open', name: 'Ответы выбирают, а не печатают' }, { id: 'quiz-private', name: 'Личные вопросы объяснены' }, { id: 'quiz-contact', name: 'Результат показывают до просьбы о контактах' }
+];
+export const ALL_RULES: { id: string; name: string; limit?: Limit }[] = [...RULES, ...EXTRA_RULES];
+export const LIMITS = Object.fromEntries(ALL_RULES.flatMap(r => r.limit ? [[r.id, r.limit]] : [])) as Record<string, Limit>;
+export const ruleName = (id: string) => ALL_RULES.find(r => r.id === id)?.name ?? (id === 'ai-text' ? 'Совет Claude по тексту' : id);
+
 export function runRules(c: Ctx, skip: string[] = []): { drafts: Draft[]; checks: Check[] } {
   const drafts: Draft[] = [], checks: Check[] = [];
   for (const r of RULES) {
-    if (!r.on.includes(c.page) || skip.includes(r.id)) continue;
-    const d = r.run(c); checks.push({ rule: r.id, name: r.name, weight: r.weight, ok: !d }); if (d) drafts.push({ rule: r.id, by: 'rule', ...d });
+    const t = c.tune?.[r.id]; if (!r.on.includes(c.page) || skip.includes(r.id) || t?.off) continue;
+    const d = r.run(c); if (d && t?.level) d.level = t.level; checks.push({ rule: r.id, name: r.name, weight: r.weight, ok: !d }); if (d) drafts.push({ rule: r.id, by: 'rule', ...d });
   }
   return { drafts, checks };
 }
@@ -194,6 +210,12 @@ export function pageOf(s: Scan, first: boolean): Page {
   if (/корзин|cart|basket|koszyk/i.test(t)) return 'cart';
   if (/оформлен|checkout|оплат|zamówieni|płatno/i.test(t) || s.els.some(e => /адрес|address|индекс|zip|card.?number|номер карты/i.test(e.name + e.text) && e.role === 'input')) return 'checkout';
   return first ? 'landing' : 'product';
+}
+
+/** Факты базы знаний, которые подходят и к совету, и к рынку. */
+export function factsFor(rule: string, p: Profile, facts: Brain['facts']) {
+  const hit = (want: string, have: string) => !want || have.toLowerCase().includes(want.toLowerCase());
+  return facts.filter(f => (!rule || f.rule === rule) && hit(f.country, p.country) && hit(f.language, p.language) && hit(f.niche, p.product)).slice(0, rule ? 2 : 20).map(({ text, source }) => ({ text, source }));
 }
 
 /** Обещание кнопки должно продолжаться на следующем экране. */

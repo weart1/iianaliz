@@ -5,10 +5,12 @@ import type { Kind, Profile, Result, Run, RunInput, Status } from '../engine/typ
 import { analyze } from '../engine/analyze';
 import { DEMOS, DEMO_PROFILE } from '../engine/demo';
 import { UserError, parseUrl } from '../engine/safety';
-import { DATA, sql } from './db';
+import { sql } from './db';
+import { note } from './journal';
+import { PROJECT, SHOTS, liveBrain, saveSnap, shadow } from './training';
 
-export const SHOTS = path.join(DATA, 'shots');
-const PROJECT = 'main', LIMIT_MS = 6 * 60_000;
+export { SHOTS };
+const LIMIT_MS = 6 * 60_000;
 export const EMPTY: Profile = { name: '', product: '', offer: '', country: '', language: '', audience: '', price: null, period: '', currency: '', income: null, culture: '' };
 const g = globalThis as { __worker?: boolean };
 
@@ -45,12 +47,14 @@ export async function createRun(input: RunInput, demo = false) {
 }
 export const createDemo = (k: Kind) => createRun(structuredClone(DEMOS[k]), true);
 
-export async function retryRun(id: string) {
+/** Оценённый разбор остаётся как есть: на него ссылаются примеры. Вместо него запускается новый. */
+export async function retryRun(id: string): Promise<string | null> {
+  if ((await sql('select 1 from reviews where run_id=$1 limit 1', [id])).length) { const old = await getRun(id); return old && createRun({ kind: old.kind, device: old.device, title: old.title, steps: old.steps }, old.demo); }
   const r = await sql("update runs set state='queued', stage='Ждёт очереди', error=null, result=null, finished_at=null, created_at=now() where id=$1 and state in ('done','failed') returning id", [id]);
-  if (r.length) { await sql('delete from decisions where run_id=$1', [id]); void work(); } return r.length > 0;
+  if (r.length) { await sql('delete from decisions where run_id=$1', [id]); await sql('delete from scans where run_id=$1', [id]); void work(); } return r.length ? id : null;
 }
 export async function removeRun(id: string) {
-  const r = await sql('delete from runs where id=$1 returning id', [id]); if (r.length) await rm(path.join(SHOTS, id), { recursive: true, force: true }); return r.length > 0;
+  const [e] = await sql<{ n: number }>('select count(*)::int as n from examples where run_id=$1', [id]), r = await sql('delete from runs where id=$1 returning id', [id]); if (r.length && e.n) await note(null, 'Удалён анализ', `Вместе с ним удалено примеров: ${e.n}`); if (r.length) await rm(path.join(SHOTS, id), { recursive: true, force: true }); return r.length > 0;
 }
 export async function decide(id: string, finding: string, status: Status, reason: string | null) {
   const run = await getRun(id); if (!run?.result?.findings.some(f => f.id === finding)) return false;
@@ -69,9 +73,12 @@ async function work() {
       if (!r) break; const dir = path.join(SHOTS, r.id); let timer: NodeJS.Timeout | undefined;
       try {
         await rm(dir, { recursive: true, force: true });
+        const brain = await liveBrain(); await sql('update runs set version=$2 where id=$1', [r.id, brain.version]);
         const stop = new AbortController(), late = new Promise<never>((_, no) => { timer = setTimeout(() => { stop.abort(); no(new UserError('Страница слишком долго отвечает. Попробуйте ещё раз или уменьшите число шагов')); }, LIMIT_MS); });
-        const result = await Promise.race([analyze({ kind: r.kind, device: r.device, title: r.title, steps: r.steps }, r.profile, { dir, signal: stop.signal, onStage: s => sql("update runs set stage=$2 where id=$1 and state='running'", [r.id, s]) }), late]);
+        const result = await Promise.race([analyze({ kind: r.kind, device: r.device, title: r.title, steps: r.steps }, r.profile, { dir, signal: stop.signal, brain, onSnap: s => stop.signal.aborted ? undefined : saveSnap(r.id, s), onStage: s => sql("update runs set stage=$2 where id=$1 and state='running'", [r.id, s]) }), late]);
         await sql("update runs set state='done', stage='', result=$2, finished_at=now() where id=$1", [r.id, JSON.stringify(result)]);
+        if (result.usage) await sql("insert into usage(what,version,input,output,usd) values ('run',$1,$2,$3,$4)", [brain.version, result.usage.input, result.usage.output, result.usage.usd]);
+        await shadow(r.id).catch(e => console.error('Пробная версия не посчиталась:', e));
       } catch (e) {
         if (!(e instanceof UserError)) console.error('Разбор не удался:', e);
         await sql("update runs set state='failed', stage='', error=$2, finished_at=now() where id=$1", [r.id, e instanceof UserError ? e.message : 'Внутренняя ошибка. Подробности в журнале сервера, запустите разбор ещё раз']);

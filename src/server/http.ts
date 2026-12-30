@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { UserError } from '../engine/safety';
+import { Denied } from './auth';
 
 export const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'cache-control': 'no-store' } });
 export const fail = (error: string, status = 400) => json({ error }, status);
@@ -8,6 +9,7 @@ export const fail = (error: string, status = 400) => json({ error }, status);
 export async function handle(fn: () => Promise<Response>) {
   try { return await fn(); }
   catch (e) {
+    if (e instanceof Denied) return fail(e.message, e.status);
     if (e instanceof UserError) return fail(e.message);
     if (e instanceof z.ZodError || e instanceof SyntaxError) return fail('Проверьте заполнение полей');
     console.error(e); return fail('Внутренняя ошибка. Попробуйте ещё раз', 500);

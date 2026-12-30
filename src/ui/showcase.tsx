@@ -1,16 +1,28 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import type { Views } from '../admin/shared';
 import type { Profile, Run } from '../engine/types';
 import { App } from './app';
 import type { Api } from './ctx';
 
 // Витрина: те же экраны и настоящие результаты движка, но без сервера. Решения живут до перезагрузки страницы.
-const data = JSON.parse(document.getElementById('data')!.textContent!) as { runs: Run[]; profile: Profile };
-const find = async (id: string) => { const r = data.runs.find(r => r.id === id); if (!r) throw new Error('Такого примера нет'); return structuredClone(r); };
+type Admin = Omit<Views, 'task'> & { tasks: Record<string, Views['task']> };
+const data = JSON.parse(document.getElementById('data')!.textContent!) as { runs: Run[]; profile: Profile; admin: Admin };
+const find = async (id: string) => { const r = data.runs.find(r => r.id === id); if (!r) throw new Error('В витрине открываются только три учебных анализа: лендинг, квиз и воронка'); return structuredClone(r); };
+const graded = new Set<string>(), left = () => data.admin.queue.items.filter(i => !graded.has(`${i.run} ${i.key}`));
+const stop = () => { throw new Error('Это витрина, здесь ничего не меняется. В программе кнопка работает'); };
+const view = async (name: keyof Views, p: Record<string, string> = {}): Promise<unknown> => {
+  if (name === 'task') { const list = left(), at = list.findIndex(i => i.run === p.run && i.key === p.key), t = data.admin.tasks[`${p.run} ${p.key}`]; if (at < 0 || !t) throw new Error('Этот совет уже проверен. Откройте следующий из очереди'); const next = list[at + 1] ?? list[0]; return { ...t, left: list.length, next: next && next !== list[at] ? { run: next.run, key: next.key } : null }; }
+  if (name === 'queue') return { ...data.admin.queue, items: left(), left: left().length, mine: data.admin.queue.mine + graded.size };
+  if (name === 'journal' && p.q) { const q = p.q.toLowerCase(); return data.admin.journal.filter(j => `${j.who} ${j.action} ${j.detail}`.toLowerCase().includes(q)); }
+  return structuredClone(data.admin[name as keyof Admin]);
+};
 const api: Api = {
   showcase: true, runs: async () => structuredClone(data.runs), run: find, profile: async () => data.profile,
-  create: async b => ({ id: data.runs.find(r => 'demo' in b && r.kind === b.demo)?.id ?? data.runs[0].id }), retry: async () => {}, remove: async () => {}, saveProfile: async () => {},
-  decide: async (id, finding, status) => { const f = data.runs.find(r => r.id === id)?.result?.findings.find(f => f.id === finding); if (f) f.status = status; }, file: (id, n) => `shots/${id}/${n}`
+  create: async b => ({ id: data.runs.find(r => 'demo' in b && r.kind === b.demo)?.id ?? data.runs[0].id }), retry: async id => ({ id }), remove: async () => {}, saveProfile: async () => {},
+  decide: async (id, finding, status) => { const f = data.runs.find(r => r.id === id)?.result?.findings.find(f => f.id === finding); if (f) f.status = status; }, file: (id, n) => `shots/${id}/${n}`,
+  consent: async () => structuredClone(data.admin.consents), saveConsent: async () => stop(),
+  admin: { get: view as Api['admin']['get'], post: (async (a: string, b: { run: string; key: string }) => a === 'grade' ? void graded.add(`${b.run} ${b.key}`) : stop()) as Api['admin']['post'] }
 };
 // Адрес витрины допускает только простые имена после решётки, поэтому /run/quiz превращается в #run-quiz.
 const read = () => '/' + location.hash.slice(1).replace('-', '/'), href = (to: string) => '#' + to.slice(1).replace('/', '-');

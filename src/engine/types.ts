@@ -43,14 +43,21 @@ export type Draft = {
 /** gap: отмечено место, где чего-то не хватает, а не лишний элемент. */
 export type Shot = { file: string; w: number; h: number; marks: Box[]; gap?: boolean };
 export type Finding = Omit<Draft, 'targets' | 'patch' | 'frame'> & {
+  /** Утверждённые факты о рынке из базы знаний, которые относятся к этому совету. */
+  facts?: { text: string; source: Source }[];
+  /** Постоянный адрес совета внутри разбора: проверка и экран. */
+  key?: string;
   id: string; n: number; screen: number; status: Status; box: Box; before: Shot; after: Shot | null; where: string;
 };
-export type Check = { rule: string; name: string; weight: number; ok: boolean };
+/** at: номер экрана. У проверок квиза целиком его нет. */
+export type Check = { rule: string; name: string; weight: number; ok: boolean; at?: number };
+/** Расход на Claude за один разбор. */
+export type Usage = { input: number; output: number; usd: number };
 export type Screen = {
   n: number; title: string; url: string; file: string; w: number; h: number; view: number;
   visits: number | null; role?: 'start' | 'question' | 'contact' | 'result' | 'step';
 };
-export type Result = { screens: Screen[]; findings: Finding[]; checks: Check[]; ready: number; ai: 'off' | 'ok' | 'failed'; notes: string[] };
+export type Result = { screens: Screen[]; findings: Finding[]; checks: Check[]; ready: number; ai: 'off' | 'ok' | 'failed'; notes: string[]; version?: number; usage?: Usage };
 
 export type StepInput = { title: string; url: string; visits: number | null };
 export type RunInput = { kind: Kind; device: Device; title: string; steps: StepInput[] };

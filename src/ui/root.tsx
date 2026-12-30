@@ -6,13 +6,15 @@ import type { Api } from './ctx';
 
 async function call<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
   let r: Response; try { r = await fetch(url, { method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); } catch { throw new Error('Сервер не отвечает. Проверьте, что он запущен'); }
-  const d = await r.json().catch(() => null); if (!r.ok) throw new Error(d?.error || 'Не получилось выполнить запрос'); return d as T;
+  const d = await r.json().catch(() => null); if (r.status === 401 && url.startsWith('/api/admin/')) dispatchEvent(new Event('admin-out')); if (!r.ok) throw new Error(d?.error || 'Не получилось выполнить запрос'); return d as T;
 }
 const api: Api = {
   runs: () => call('/api/runs'), run: id => call(`/api/runs/${id}`), create: b => call('/api/runs', 'POST', b),
   retry: id => call(`/api/runs/${id}`, 'POST', { action: 'retry' }), remove: id => call(`/api/runs/${id}`, 'DELETE'),
   decide: (id, finding, status, reason = null) => call(`/api/runs/${id}`, 'POST', { action: 'decide', finding, status, reason }),
-  profile: () => call('/api/project'), saveProfile: p => call('/api/project', 'PUT', p), file: (id, n) => `/api/files/${id}/${n}`
+  profile: () => call('/api/project'), saveProfile: p => call('/api/project', 'PUT', p), file: (id, n) => `/api/files/${id}/${n}`,
+  consent: () => call('/api/consent'), saveConsent: allowed => call('/api/consent', 'PUT', { allowed }),
+  admin: { get: (v, p) => call(`/api/admin/${v}${p ? `?${new URLSearchParams(p)}` : ''}`), post: (a, b = {}) => call(`/api/admin/${a}`, 'POST', b) }
 };
 const same = (to: string) => to;
 export function Root() {
