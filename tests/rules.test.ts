@@ -17,6 +17,11 @@ const rules = (s: Scan, profile: Profile = DEMO_PROFILE, p: Page = 'landing') =>
 
 describe('лендинг', () => {
   it('к хорошей странице нет замечаний', () => expect(rules(page(good()))).toEqual([]));
+  it('не путает поиск с формой, а бесплатный товар с тем, у которого спрятали цену', () => {
+    const [h, , a] = good(), search = el({ role: 'input', type: 'text', name: 'q', text: 'Поиск' });
+    expect(rules(page([h, el({ text: 'Цена 89 zł' }), search]))).not.toContain('trust');
+    expect(rules(page([h, el({ text: 'Отзывы. Всё бесплатно' }), a]))).not.toContain('price'); expect(rules(page([h, el({ text: 'Отзывы. Бесплатная доставка' }), a]))).toContain('price');
+  });
   it('каждая проверка срабатывает на своём примере', () => {
     const g = good, cases: [string, Scan, Partial<Profile>?, Page?][] = [
       ['headline', page([el({ role: 'h1', text: 'Мир начинается иначе' }), ...g().slice(1)])],

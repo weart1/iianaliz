@@ -17,14 +17,18 @@ window.__an = (() => {
   const lum = c => { const f = c.slice(0, 3).map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * f[0] + .7152 * f[1] + .0722 * f[2]; };
   const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
   const hex = c => '#' + c.slice(0, 3).map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+  // Картинки и подложки, которые лежат под текстом, но не являются его родителями. Цвет фона там не узнать, поэтому контраст не считаем.
+  let covers = [];
+  const findCovers = () => { covers = [...document.querySelectorAll('body *')].filter(e => { if (e.matches('img,video,canvas,iframe')) return shown(e); const s = getComputedStyle(e); return ['absolute', 'fixed'].includes(s.position) && (s.backgroundImage !== 'none' || rgba(s.backgroundColor)[3] > 0) && shown(e); }).map(e => [e, e.getBoundingClientRect()]); };
+  const covered = el => { const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return covers.some(([e, c]) => x > c.left && x < c.right && y > c.top && y < c.bottom && !e.contains(el) && !el.contains(e)); };
   function colors(el) {
-    const layers = []; let known = true;
+    const layers = []; let known = !covered(el);
     for (let n = el; n; n = n.parentElement) {
       const s = getComputedStyle(n); if (s.backgroundImage !== 'none') known = false;
       const c = rgba(s.backgroundColor); if (c[3] > 0) layers.push(c); if (c[3] === 1) break;
     }
     let bg = [255, 255, 255, 1]; for (const c of layers.reverse()) bg = over(c, bg);
-    const fg = over(rgba(getComputedStyle(el).color), bg);
+    const fg = over(rgba(getComputedStyle(el).webkitTextFillColor || getComputedStyle(el).color), bg);
     return { contrast: known ? Math.round(ratio(fg, bg) * 100) / 100 : null, color: hex(fg), bg: hex(bg) };
   }
 
@@ -35,6 +39,17 @@ window.__an = (() => {
     return s.display !== 'inline' && r.height >= 28 && (rgba(s.backgroundColor)[3] > .1 || parseFloat(s.borderTopWidth) > 0 || s.backgroundImage !== 'none');
   };
 
+  // Вкладки, переключатели и кнопки внутри примеров кода это не призывы к действию.
+  const control = el => el.matches('[role=tab],[role=switch],[role=menuitem],[aria-haspopup]') || !!el.closest('[role=tablist],[role=menu],[role=toolbar],pre,code');
+  // Текст, который видит человек: подпись для программ чтения с экрана у кнопки-значка не считается.
+  const visible = el => {
+    const w = document.createTreeWalker(el, 4), out = [];
+    for (let n = w.nextNode(); n; n = w.nextNode()) { const p = n.parentElement, r = p.getBoundingClientRect(), s = getComputedStyle(p); if (clean(n.data) && r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.clip === 'auto' && !/inset\((50|100)%/.test(s.clipPath) && parseFloat(s.fontSize) > 1 && parseFloat(s.textIndent) > -100) out.push([p, n.data]); }
+    return out;
+  };
+  const seen = el => el.matches('input') ? clean(el.value) : clean(visible(el).map(v => v[1]).join(''));
+  // Чей это цвет: у кнопки <a><span>Купить</span></a> текст красит span, а не сама кнопка. Берём элемент, где больше всего букв.
+  const ink = el => { const sum = new Map(); if (!el.matches('input,select,textarea,img')) for (const [p, t] of visible(el)) sum.set(p, (sum.get(p) || 0) + clean(t).length); return [...sum].sort((a, b) => b[1] - a[1])[0]?.[0] ?? el; };
   function blocks() {
     const out = [], H = document.documentElement.scrollHeight;
     const good = el => shown(el) && el.offsetHeight >= 48 && el.offsetWidth >= innerWidth * .6 && !['fixed', 'sticky'].includes(getComputedStyle(el).position);
@@ -59,23 +74,23 @@ window.__an = (() => {
   }
 
   function scan() {
-    const bl = blocks(), els = [], top = overlay();
+    findCovers(); const bl = blocks(), els = [], top = overlay();
     const blockOf = el => { const b = bl.find(b => b.contains(el)); return b ? idOf(b, 'b') : ''; };
     const add = (el, role) => {
       if (els.some(e => e.id === ids.get(el))) return;
-      const s = getComputedStyle(el), c = colors(el); let fixed = false; for (let n = el; n; n = n.parentElement) if (getComputedStyle(n).position === 'fixed') { fixed = true; break; }
+      const s = getComputedStyle(el), t = ink(el), f = getComputedStyle(t), c = colors(t); let fixed = false; for (let n = el; n; n = n.parentElement) if (getComputedStyle(n).position === 'fixed') { fixed = true; break; }
       const lab = el.labels && el.labels[0] ? clean(el.labels[0].textContent) : '';
       els.push({ id: idOf(el, 'e'), block: blockOf(el), tag: el.tagName.toLowerCase(), role, text: clean(role === 'input' ? lab || el.placeholder || el.getAttribute('aria-label') : role === 'image' ? el.alt : el.matches('input') ? el.value : el.innerText).slice(0, 900),
-        ...box(el), size: Math.round(parseFloat(s.fontSize) * 10) / 10, weight: +s.fontWeight || 400, contrast: c.contrast, color: c.color, bg: c.bg,
-        filled: rgba(s.backgroundColor)[3] > .5 && c.bg !== colors(el.parentElement || el).bg, type: el.type || '', name: el.name || el.id || '', required: !!el.required,
+        ...box(el), size: Math.round(parseFloat(f.fontSize) * 10) / 10, weight: +f.fontWeight || 400, contrast: c.contrast, color: c.color, bg: c.bg,
+        filled: rgba(s.backgroundColor)[3] > .5 && colors(el).bg !== colors(el.parentElement || el).bg, type: el.type || '', name: el.name || el.id || '', required: !!el.required,
         form: el.closest('form') ? idOf(el.closest('form'), 'f') : '', nav: !!el.closest('nav,header,footer'), fixed });
     };
     document.querySelectorAll('h1,h2,h3').forEach(e => shown(e) && clean(e.innerText) && add(e, e.matches('h1') ? 'h1' : 'heading'));
-    document.querySelectorAll(ACTION).forEach(e => shown(e) && isButton(e) && add(e, 'action'));
+    document.querySelectorAll(ACTION).forEach(e => shown(e) && isButton(e) && !control(e) && seen(e) && add(e, 'action'));
     document.querySelectorAll('input:not([type=hidden],[type=submit],[type=button]),select,textarea').forEach(e => shown(e) && add(e, 'input'));
     document.querySelectorAll('img').forEach(e => shown(e) && e.offsetWidth > 60 && add(e, 'image'));
     document.querySelectorAll('body *').forEach(e => {
-      if (e.closest('script,style,svg,select,h1,h2,h3') || !shown(e)) return;
+      if (e.closest('script,style,svg,select,h1,h2,h3,pre,code') || !shown(e)) return;
       const a = e.closest(ACTION); if (a && isButton(a)) return;
       if (![...e.childNodes].some(n => n.nodeType === 3 && clean(n.data).length > 1)) return;
       if (getComputedStyle(e).display === 'inline' && e.parentElement && [...e.parentElement.childNodes].some(n => n.nodeType === 3 && clean(n.data).length > 1)) return;
@@ -131,7 +146,7 @@ window.__an = (() => {
         css(field(el), { display: 'none' });
         const l = el.labels && el.labels[0]; if (l && !field(el).contains(l)) css(l, { display: 'none' });
       }
-      if (o.op === 'style') { css(el, o.css); touched.push(el); }
+      if (o.op === 'style') { const t = ink(el); css(el, o.css); if (o.css.color && t !== el) css(t, { color: o.css.color }); touched.push(el); }
       if (o.op === 'list') { html(el); const ul = document.createElement('ul'); ul.style.cssText = 'margin:0;padding:0;list-style:none'; for (const t of o.items) { const li = document.createElement('li'); li.textContent = t; li.style.cssText = 'margin:0 0 10px;padding-left:22px;position:relative;list-style:none'; const m = document.createElement('span'); m.style.cssText = 'position:absolute;left:0;top:.55em;width:8px;height:8px;border-radius:50%;background:currentColor;opacity:.55'; li.prepend(m); ul.append(li); } el.replaceChildren(ul); touched.push(el); }
       if (o.op === 'insert') { const n = make(o, el); if (o.where === 'start') el.prepend(n); else field(el)[o.where](n); undo.push(() => n.remove()); touched.push(n); }
     }

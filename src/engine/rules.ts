@@ -19,6 +19,9 @@ type Rule = { id: string; name: string; weight: number; on: Page[]; run: (c: Ctx
 const VAGUE = /^(отправить|подробнее|узнать больше|читать далее|далее|жми|нажмите|кликните|ок|ok|submit|send|click here|learn more|read more|more|wyślij|więcej|dowiedz się więcej)[.!]?$/i;
 const MONEY = /\d[\d\s.,]*\s?(₽|руб|\$|€|£|zł|₴|₸|eur|usd|pln|byn)|(\$|€|£)\s?\d/i;
 const TRUST = /отзыв|рейтинг|гаранти|возврат денег|вернём деньги|★|review|rating|guarantee|money back|opini|gwarancj/i;
+// Бесплатному товару цена не нужна. Бесплатная доставка или пробный урок сюда не относятся.
+const FREE = /бесплатн[а-яё]*(?![а-яё]|\s+(доставк|возврат|пробн|консультац|урок|замер))|(?<![a-z])free(?![a-z]|[\s-]+(shipping|delivery|returns?|trial|consultation|quote|sample))|open[\s-]source|darmow[a-ząęó]*(?![a-ząęó]|\s+(dostaw|wysył|zwrot|próbn|konsultac|lekcj))/i;
+const SEARCH = /поиск|найти|search|szukaj|^(q|s|query)$/i;
 const URGENT = /осталось\s+(всего\s+)?\d+|только сегодня|успей|до конца акции|\d{1,2}\s*:\s*\d{2}\s*:\s*\d{2}|only \d+ left|hurry|ends (today|in)|zosta(ło|ły) \d+|tylko dziś/i;
 const EXTRA = /отчеств|компани|организаци|должност|факс|рожден|откуда.*узнал|how did you|company|job title|middle name|birth|fax|gender|firma|stanowisko/i;
 
@@ -27,6 +30,8 @@ const LANG: [RegExp, Lang][] = [[/рус|russ/i, 'ru'], [/англ|engl/i, 'en']
 const coin = (s: string) => /₽|руб|rub/i.test(s) ? '₽' : /\$|usd/i.test(s) ? '$' : /€|eur/i.test(s) ? '€' : /£|gbp/i.test(s) ? '£' : /zł|pln/i.test(s) ? 'zł' : /₴|uah|грн/i.test(s) ? '₴' : /₸|kzt/i.test(s) ? '₸' : '';
 
 const main = (c: Ctx) => c.scan.els.filter(e => !e.fixed && !e.nav);
+/** Поля, куда человек вписывает свои данные. Строка поиска сюда не входит. */
+const fields = (c: Ctx) => main(c).filter(e => e.role === 'input' && e.type !== 'search' && !SEARCH.test(e.name) && !SEARCH.test(e.text));
 const actions = (c: Ctx) => main(c).filter(e => e.role === 'action' && e.text);
 const h1Of = (c: Ctx) => main(c).find(e => e.role === 'h1');
 const by = (c: Ctx, id: string) => c.scan.blocks.find(b => b.id === id);
@@ -98,7 +103,7 @@ export const RULES: Rule[] = [
   } },
 
   { id: 'price', name: 'Цена указана', weight: 2, on: ['landing', 'product'], run: c => {
-    if (MONEY.test(c.scan.text)) return null; const p = c.profile, l = load(p), at = mainAction(c) ?? h1Of(c); if (!at) return null; const t = priceText(p);
+    if (MONEY.test(c.scan.text) || FREE.test(c.scan.text)) return null; const p = c.profile, l = load(p), at = mainAction(c); if (!at) return null; const t = priceText(p);
     return { certainty: 'fact', level: 'medium', title: 'На странице нет цены', remove: 'Молчание о цене', replace: t ? `${quote(t)} рядом с кнопкой` : 'Цена или диапазон цен рядом с кнопкой', why: 'Без цены человек предполагает худшее или уходит искать её у конкурентов.' + (l !== null && l < 5 ? ' Ваша цена занимает небольшую часть дохода, прятать её незачем.' : ''),
       evidence: [['Цен найдено', '0']], factor: l !== null ? `Платёжеспособность: цена это ${num(l, 1)}% месячного дохода сегмента` : undefined, targets: [at.id], patch: t ? [{ op: 'insert', el: at.id, where: 'before', type: 'price', value: t }] : [] };
   } },
@@ -120,13 +125,13 @@ export const RULES: Rule[] = [
   } },
 
   { id: 'trust', name: 'Есть отзывы или гарантия', weight: 2, on: ['landing', 'product'], run: c => {
-    if (TRUST.test(c.scan.text)) return null; const f = c.scan.els.find(e => e.role === 'input' && !e.fixed), at = (f && by(c, f.block)) ?? by(c, mainAction(c)?.block ?? '') ?? c.scan.blocks.at(-1); if (!at) return null;
+    if (TRUST.test(c.scan.text)) return null; const f = fields(c).find(e => !['checkbox', 'radio'].includes(e.type)), at = by(c, (f ?? mainAction(c))?.block ?? ''); if (!at) return null;
     const head = main(c).find(e => e.block === at.id) ?? main(c)[0];
-    return { certainty: 'inference', level: 'medium', title: 'Нет ни одного доказательства от покупателей', remove: 'Просьба оставить данные без единого отзыва рядом', replace: 'Один-два настоящих отзыва с именем и фото прямо перед формой', why: 'Словам другого покупателя верят больше, чем обещаниям продавца. Рядом с формой они отвечают на последнее сомнение.', evidence: [['Отзывов, оценок и гарантий', '0']], targets: [head.id], patch: [{ op: 'insert', el: head.id, where: 'before', type: 'placeholder', value: SAY[langOf(c.scan)].review }] };
+    return { certainty: 'inference', level: 'medium', title: 'Нет ни одного доказательства от покупателей', remove: f ? 'Просьба оставить данные без единого отзыва рядом' : 'Предложение без единого отзыва рядом', replace: `Один-два настоящих отзыва с именем и фото прямо перед ${f ? 'формой' : 'этим предложением'}`, why: 'Словам другого покупателя верят больше, чем обещаниям продавца. Рядом с решением они отвечают на последнее сомнение.', evidence: [['Отзывов, оценок и гарантий', '0']], targets: [head.id], patch: [{ op: 'insert', el: head.id, where: 'before', type: 'placeholder', value: SAY[langOf(c.scan)].review }] };
   } },
 
   { id: 'form', name: 'Форма просит только нужное', weight: 3, on: ['landing', 'product', 'checkout'], run: c => {
-    const inputs = main(c).filter(e => e.role === 'input' && !['checkbox', 'radio'].includes(e.type)); const id = inputs.find(e => e.form)?.form ?? '';
+    const inputs = fields(c).filter(e => !['checkbox', 'radio'].includes(e.type)); const id = inputs.find(e => e.form)?.form ?? '';
     const f = inputs.filter(e => e.form === id && !['password'].includes(e.type)); const isMail = (e: El) => e.type === 'email' || /mail|почт/i.test(e.name + e.text), isTel = (e: El) => e.type === 'tel' || /телефон|phone|tel/i.test(e.name + e.text), isName = (e: El) => /^(ваше )?(имя|name|imię)/i.test(e.text) || /^name$/i.test(e.name);
     const extra = c.page === 'checkout' ? f.filter(e => EXTRA.test(e.text + ' ' + e.name)) : f.length > 4 ? f.filter(e => e !== (f.find(isMail) ?? f.find(isTel)) && e !== f.find(isName)) : [];
     if (!extra.length) return null;
@@ -166,7 +171,7 @@ export const RULES: Rule[] = [
     const worth = (e: El) => (need(e) / (e.contrast ?? 21) - 1) * 4 + (e.role === 'action' ? 1 : 0) + (MONEY.test(e.text) ? 2 : 0) + (e.nav ? -3 : 0), top = [...bad].sort((a, b) => worth(b) - worth(a))[0];
     const group = bad.filter(e => e.block === top.block && Math.abs(e.y - top.y) < 560).slice(0, 14);
     const fix = (e: El): Op => ({ op: 'style', el: e.id, css: e.role === 'action' && e.filled ? (lightBg(e.bg) ? { color: '#111111' } : { color: '#ffffff', 'background-color': '#1d1d1d' }) : { color: lightBg(e.bg) ? '#2b2b2b' : '#ffffff' } });
-    return { certainty: 'fact', level: (top.role === 'action' || MONEY.test(top.text)) && (top.contrast ?? 21) < 3 ? 'high' : 'medium', title: top.role === 'action' ? 'Текст на кнопке плохо видно' : 'Важный текст почти не видно', remove: `Бледный цвет ${top.color} на фоне ${top.bg}`, replace: `Тёмный текст с контрастом не ниже ${num(need(top), 1)}`.replace('Тёмный', lightBg(top.bg) ? 'Тёмный' : 'Светлый'), why: 'На солнце и на старом телефоне такой текст пропадает. Человек не увидит условие или решит, что его прячут.', evidence: [['Контраст', num(top.contrast ?? 0, 1)], ['Норма', `от ${num(need(top), 1)}`], ['Таких мест', String(bad.length)]], source: SRC.contrast, targets: group.map(e => e.id), patch: group.map(fix) };
+    return { certainty: 'fact', level: (top.role === 'action' || MONEY.test(top.text)) && (top.contrast ?? 21) < 3 ? 'high' : 'medium', title: top.role === 'action' ? 'Текст на кнопке плохо видно' : (top.contrast ?? 21) < 2 ? 'Важный текст почти не видно' : 'Бледный текст плохо видно', remove: `Бледный цвет ${top.color} на фоне ${top.bg}`, replace: `Тёмный текст с контрастом не ниже ${num(need(top), 1)}`.replace('Тёмный', lightBg(top.bg) ? 'Тёмный' : 'Светлый'), why: 'На солнце и на старом телефоне такой текст пропадает. Человек не увидит условие или решит, что его прячут.', evidence: [['Контраст', num(top.contrast ?? 0, 1)], ['Норма', `от ${num(need(top), 1)}`], ['Таких мест', String(bad.length)]], source: SRC.contrast, targets: group.map(e => e.id), patch: group.map(fix) };
   } },
 
   { id: 'tap', name: 'По кнопкам легко попасть пальцем', weight: 1, on: ['landing', 'product', 'cart', 'checkout', 'quiz'], run: c => {

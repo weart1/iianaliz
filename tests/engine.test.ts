@@ -4,7 +4,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { analyze } from '../src/engine/analyze';
-import { closeBrowser } from '../src/engine/capture';
+import { Live, closeBrowser, openContext } from '../src/engine/capture';
 import { DEMOS, DEMO_PROFILE } from '../src/engine/demo';
 import type { Kind, Result, Shot } from '../src/engine/types';
 
@@ -23,4 +23,15 @@ it('на каждом снимке «Как лучше» видно измене
   for (const k of ['landing', 'quiz', 'funnel'] as Kind[]) for (const f of got[k].findings) { expect(f.after, f.rule).not.toBeNull(); expect(await diff(k, f.before, f.after!), `${k} ${f.rule}`).toBeGreaterThan(.15); }
 });
 it('рамки не выходят за снимок', () => { for (const r of Object.values(got)) for (const f of r.findings) for (const s of [f.before, f.after!]) { if (s === f.before) expect(s.marks.length, f.rule).toBeGreaterThan(0); for (const m of s.marks) { expect(m.x).toBeGreaterThanOrEqual(0); expect(m.y + m.h).toBeLessThanOrEqual(s.h + 1); expect(m.x + m.w).toBeLessThanOrEqual(s.w + 1); } } });
+it('не принимает вкладки, значки и примеры кода за призывы к действию', async () => {
+  const ctx = await openContext('phone'), page = await ctx.newPage(), live = new Live(page, dir, 'phone');
+  await page.setContent('<h1>Свежий кофе в зёрнах</h1><a href="#" style="display:block;padding:20px;background:#111;color:#fff">Выбрать кофе</a><div role="tablist"><button role="tab">Один</button><button role="tab">Два</button><button role="tab">Три</button></div><button style="height:20px"><svg width="16" height="16"></svg><span style="position:absolute;width:1px;height:1px;overflow:hidden">Поиск</span></button><pre><button>createServer</button></pre>');
+  const s = await live.scan(); await ctx.close(); expect(s.els.filter(e => e.role === 'action').map(e => e.text)).toEqual(['Выбрать кофе']);
+});
+it('берёт цвет у самого текста, а не у обёртки, и не судит о тексте поверх картинки', async () => {
+  const ctx = await openContext('phone'), page = await ctx.newPage(), live = new Live(page, dir, 'phone');
+  await page.setContent('<h1>Свежий кофе в зёрнах</h1><a href="#" style="display:block;padding:20px;background:#fff;color:#ddd"><span style="color:#111">Тёмный текст внутри</span></a><p style="color:#ccc">Бледное условие <b style="color:#ccc">доставки</b></p><div style="position:relative;height:120px"><div style="position:absolute;inset:0;background:#111"></div><p style="position:relative;color:#fff">Белый текст на подложке</p></div>');
+  const s = await live.scan(), of = (t: string) => s.els.find(e => e.text.startsWith(t))!; await ctx.close();
+  expect(of('Тёмный').color).toBe('#111111'); expect(of('Тёмный').contrast).toBeGreaterThan(10); expect(of('Бледное').contrast).toBeLessThan(2); expect(of('Белый').contrast).toBeNull();
+});
 it('номера идут по порядку', () => { for (const r of Object.values(got)) expect(r.findings.map(f => f.n)).toEqual(r.findings.map((_, i) => i + 1)); });
