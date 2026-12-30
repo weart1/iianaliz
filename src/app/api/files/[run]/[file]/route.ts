@@ -1,0 +1,11 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { SHOTS } from '@/server/runs';
+import { fail } from '@/server/http';
+
+export async function GET(_: Request, c: { params: Promise<{ run: string; file: string }> }) {
+  const { run, file } = await c.params;
+  if (!/^[a-f0-9]{16}$/.test(run) || !/^[a-z0-9-]+\.webp$/.test(file)) return fail('Снимок не найден', 404);
+  try { return new Response(new Uint8Array(await readFile(path.join(SHOTS, run, file))), { headers: { 'content-type': 'image/webp', 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff' } }); }
+  catch { return fail('Снимок не найден', 404); }
+}

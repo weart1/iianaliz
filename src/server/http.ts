@@ -1,0 +1,27 @@
+import { z } from 'zod';
+import { UserError } from '../engine/safety';
+
+export const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'cache-control': 'no-store' } });
+export const fail = (error: string, status = 400) => json({ error }, status);
+
+/** Общая обёртка: понятный текст ошибки человеку, подробности только в журнал. */
+export async function handle(fn: () => Promise<Response>) {
+  try { return await fn(); }
+  catch (e) {
+    if (e instanceof UserError) return fail(e.message);
+    if (e instanceof z.ZodError || e instanceof SyntaxError) return fail('Проверьте заполнение полей');
+    console.error(e); return fail('Внутренняя ошибка. Попробуйте ещё раз', 500);
+  }
+}
+const str = (max: number) => z.string().trim().max(max).default('');
+const money = z.number().positive().max(1e9).nullable().default(null);
+export const ProfileIn = z.object({ name: str(120), product: str(200), offer: str(200), country: str(80), language: str(60), audience: str(300), price: money, period: str(40), currency: str(10), income: money, culture: str(300) });
+export const Kinds = z.enum(['landing', 'quiz', 'funnel']);
+export const RunIn = z.union([
+  z.object({ demo: Kinds }),
+  z.object({ kind: Kinds, device: z.enum(['phone', 'desktop']), title: str(120), steps: z.array(z.object({ title: str(80), url: str(2000), visits: z.number().int().min(0).max(1e9).nullable().default(null) })).min(1).max(8) })
+]);
+export const ActionIn = z.union([
+  z.object({ action: z.literal('retry') }),
+  z.object({ action: z.literal('decide'), finding: z.string().max(40), status: z.enum(['new', 'accepted', 'dismissed', 'done']), reason: z.string().max(200).nullable().default(null) })
+]);
