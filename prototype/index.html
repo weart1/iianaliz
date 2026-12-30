@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Платформа анализа: прототип интерфейса</title>
+<meta name="claude:search" content="Кликабельный прототип веб-платформы маркетингового анализа: чёрное боковое меню с голубым свечением, белая рабочая область, главная, проекты, анализ рынка, аналитика, настройки, подключение Claude Code и админка с дообучением. Данные демонстрационные.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app" id="app">
+  <div class="mobile"><button id="burger" aria-label="Открыть меню"></button><span id="mtitle"></span></div>
+  <aside class="side" id="side" aria-label="Меню"></aside>
+  <div class="subnav" id="subnav" hidden></div>
+  <main class="main"><div class="scroll" id="view" tabindex="-1"></div><div class="panel" id="panel" hidden></div><div class="fade" id="fade"></div><div class="dock" id="dock"></div></main>
+</div>
+<dialog id="find" aria-label="Поиск"><input id="q" type="search" placeholder="Найти раздел" aria-label="Найти раздел" autocomplete="off"><div class="res" id="res"></div></dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="icons.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
