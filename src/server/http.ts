@@ -21,7 +21,7 @@ export const ProfileIn = z.object({ name: str(120), product: str(200), offer: st
 export const Kinds = z.enum(['landing', 'quiz', 'funnel']);
 export const RunIn = z.union([
   z.object({ demo: Kinds }),
-  z.object({ kind: Kinds, device: z.enum(['phone', 'desktop']), title: str(120), steps: z.array(z.object({ title: str(80), url: str(2000), visits: z.number().int().min(0).max(1e9).nullable().default(null) })).min(1).max(8) })
+  z.object({ kind: Kinds, device: z.enum(['phone', 'desktop']), title: str(120), about: str(4000), steps: z.array(z.object({ title: str(80), url: str(2000), visits: z.number().int().min(0).max(1e9).nullable().default(null) })).min(1).max(8) })
 ]);
 export const ActionIn = z.union([
   z.object({ action: z.literal('retry') }),

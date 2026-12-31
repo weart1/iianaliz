@@ -10,6 +10,8 @@ export type Status = 'new' | 'accepted' | 'dismissed' | 'done';
 export type Profile = {
   name: string; product: string; offer: string; country: string; language: string;
   audience: string; price: number | null; period: string; currency: string; income: number | null; culture: string;
+  /** Как всё устроено, со слов компании. Относится к одному анализу, в общем профиле его нет. */
+  about?: string;
 };
 
 export type Block = Box & { id: string; tag: string; name: string; text: string };
@@ -60,6 +62,6 @@ export type Screen = {
 export type Result = { screens: Screen[]; findings: Finding[]; checks: Check[]; ready: number; ai: 'off' | 'ok' | 'failed'; notes: string[]; version?: number; usage?: Usage };
 
 export type StepInput = { title: string; url: string; visits: number | null };
-export type RunInput = { kind: Kind; device: Device; title: string; steps: StepInput[] };
+export type RunInput = { kind: Kind; device: Device; title: string; steps: StepInput[]; about?: string };
 export type RunState = 'queued' | 'running' | 'done' | 'failed';
-export type Run = RunInput & { id: string; profile: Profile; state: RunState; stage: string; error: string | null; createdAt: string; demo: boolean; result: Result | null };
+export type Run = Omit<RunInput, 'about'> & { id: string; profile: Profile; state: RunState; stage: string; error: string | null; createdAt: string; demo: boolean; result: Result | null };

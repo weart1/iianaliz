@@ -2,7 +2,15 @@ import { useState, type FormEvent } from 'react';
 import type { Device, Kind, Run, StepInput } from '../engine/types';
 import { KIND, Link, adviceWord, useApp, useData, when } from './ctx';
 import { Icon } from './icons';
+import { Flag } from './picker';
+import { placeOf } from './places';
+import { Voice } from './voice';
 
+const ABOUT: Record<Kind, [string, string]> = {
+  landing: ['Объясните суть страницы', 'Откуда приходят люди, что они должны сделать и что будет дальше. Например: реклама ведёт сюда, человек оставляет заявку, менеджер звонит и продаёт курс.'],
+  quiz: ['Объясните суть квиза', 'Кто его проходит, зачем нужны вопросы и что человек получает в конце. Например: подбираем уход за кожей, по ответам менеджер собирает набор.'],
+  funnel: ['Объясните суть воронки', 'Откуда приходят люди, зачем нужен каждый шаг, где вы зарабатываете и что сделано намеренно. Например: на первом шаге продаём пробный набор почти без прибыли, зарабатываем на подписке.']
+};
 const blank = (title = ''): StepInput => ({ title, url: '', visits: null });
 const START: Record<Kind, () => StepInput[]> = { landing: () => [blank()], quiz: () => [blank()], funnel: () => [blank('Лендинг'), blank('Товар'), blank('Оформление'), blank('Заказ')] };
 const HINT: Record<Kind, string> = {
@@ -12,15 +20,15 @@ const HINT: Record<Kind, string> = {
 };
 
 export function NewRun({ kind: first = 'landing' }: { kind?: Kind }) {
-  const { api, go, say } = useApp(), [kind, setKind] = useState<Kind>(first), [device, setDevice] = useState<Device>('phone'), [steps, setSteps] = useState(START[first]), [busy, setBusy] = useState(false), [error, setError] = useState('');
-  const profile = useData(api.profile, 'profile').data;
+  const { api, go, say } = useApp(), [kind, setKind] = useState<Kind>(first), [device, setDevice] = useState<Device>('phone'), [steps, setSteps] = useState(START[first]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [about, setAbout] = useState('');
+  const profile = useData(api.profile, 'profile').data, place = placeOf(profile?.country ?? '');
   const pick = (k: Kind) => { setKind(k); setError(''); setSteps(s => { const n = START[k](); n[0].url = s[0].url; return n; }); };
   const edit = (i: number, p: Partial<StepInput>) => setSteps(s => s.map((x, j) => j === i ? { ...x, ...p } : x));
   const submit = async (e: FormEvent) => {
     e.preventDefault(); if (api.showcase) return say('В витрине открыты готовые примеры. Свои страницы разбирает установленная платформа');
     if (!steps.some(s => s.url.trim())) return setError('Вставьте ссылку на страницу');
     setBusy(true); setError('');
-    try { const { id } = await api.create({ kind, device, title: '', steps: kind === 'funnel' ? steps.filter(s => s.url.trim() || s.visits !== null) : steps }); go(`/run/${id}`); }
+    try { const { id } = await api.create({ kind, device, title: '', about, steps: kind === 'funnel' ? steps.filter(s => s.url.trim() || s.visits !== null) : steps }); go(`/run/${id}`); }
     catch (x) { setError(x instanceof Error ? x.message : 'Не получилось запустить разбор'); setBusy(false); }
   };
   return <form className="card new" onSubmit={submit}>
@@ -35,10 +43,11 @@ export function NewRun({ kind: first = 'landing' }: { kind?: Kind }) {
           <input aria-label={`Посетителей на шаге ${i + 1}`} inputMode="numeric" placeholder="число" value={s.visits ?? ''} onChange={e => { const d = e.target.value.replace(/\D/g, '').slice(0, 9); edit(i, { visits: d ? +d : null }); }} />
           <button type="button" className="btn icon" aria-label={`Удалить шаг ${i + 1}`} disabled={steps.length < 3} onClick={() => setSteps(x => x.filter((_, j) => j !== i))}><Icon n="x" /></button></div>)}
         {steps.length < 8 && <button type="button" className="btn white" onClick={() => setSteps(s => [...s, blank(`Шаг ${s.length + 1}`)])}><Icon n="plus" />Добавить шаг</button>}</div>}
+    <Voice label={ABOUT[kind][0]} hint={ABOUT[kind][1]} value={about} onChange={setAbout} />
     {error && <p className="err" role="alert">{error}</p>}
     <div className="row">
       <div className="seg small" role="group" aria-label="Устройство"><button type="button" aria-pressed={device === 'phone'} onClick={() => setDevice('phone')}><Icon n="phone" />Телефон</button><button type="button" aria-pressed={device === 'desktop'} onClick={() => setDevice('desktop')}><Icon n="screen" />Компьютер</button></div>
-      <Link to="/market" className="mk"><Icon n="globe" />{profile?.product ? [profile.country, profile.product].filter(Boolean).join(', ') : 'Заполните рынок и товар'}</Link>
+      <Link to="/market" className="mk">{place && profile?.product ? <Flag of={place} /> : <Icon n="globe" />}{profile?.product ? [profile.country, profile.product].filter(Boolean).join(', ') : 'Заполните рынок и товар'}</Link>
       <button className="btn primary" disabled={busy}>{busy ? 'Запускаем' : 'Разобрать'}<Icon n="arrow" /></button>
     </div>
   </form>;

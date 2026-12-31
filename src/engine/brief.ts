@@ -7,7 +7,7 @@ const CERT = { fact: 'измерено', inference: 'вывод из измер�
 
 export function marketLines(p: Profile): string[] {
   const l = load(p);
-  return [p.product && `Товар: ${p.product}`, p.offer && `Главная фраза: ${p.offer}`, p.country && `Страна: ${p.country}`, p.language && `Язык: ${p.language}`, p.audience && `Аудитория: ${p.audience}`, p.price && `Цена: ${priceText(p)}`, l !== null && `Цена занимает ${num(l, 1)}% месячного дохода сегмента`, p.culture && `Культура и праздники рынка: ${p.culture}`].filter((s): s is string => !!s);
+  return [p.product && `Товар: ${p.product}`, p.offer && `Главная фраза: ${p.offer}`, p.country && `Страна: ${p.country}`, p.language && `Язык: ${p.language}`, p.audience && `Аудитория: ${p.audience}`, p.price && `Цена: ${priceText(p)}`, l !== null && `Цена занимает ${num(l, 1)}% месячного дохода сегмента`, p.culture && `Культура и праздники рынка: ${p.culture}`, p.about && `Как всё устроено, со слов компании: ${p.about.replace(/\s+/g, ' ')}`].filter((s): s is string => !!s);
 }
 
 /** Готовое задание в Markdown. Его можно вставить в Claude Code как есть. */

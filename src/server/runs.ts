@@ -42,14 +42,14 @@ export async function createRun(input: RunInput, demo = false) {
   if (!input.steps.some(s => s.url)) throw new UserError('Добавьте хотя бы одну ссылку');
   const id = randomBytes(8).toString('hex'), own = await getProfile();
   const title = input.title.trim() || new URL(input.steps.find(s => s.url)!.url).hostname.replace(/^www\./, '');
-  await sql('insert into runs(id,project_id,kind,device,title,steps,profile,demo,stage) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [id, PROJECT, input.kind, input.device, title, JSON.stringify(input.steps), JSON.stringify(demo ? DEMO_PROFILE : own), demo, 'Ждёт очереди']);
+  await sql('insert into runs(id,project_id,kind,device,title,steps,profile,demo,stage) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [id, PROJECT, input.kind, input.device, title, JSON.stringify(input.steps), JSON.stringify({ ...(demo ? DEMO_PROFILE : own), about: input.about?.trim() || undefined }), demo, 'Ждёт очереди']);
   void work(); return id;
 }
 export const createDemo = (k: Kind) => createRun(structuredClone(DEMOS[k]), true);
 
 /** Оценённый разбор остаётся как есть: на него ссылаются примеры. Вместо него запускается новый. */
 export async function retryRun(id: string): Promise<string | null> {
-  if ((await sql('select 1 from reviews where run_id=$1 limit 1', [id])).length) { const old = await getRun(id); return old && createRun({ kind: old.kind, device: old.device, title: old.title, steps: old.steps }, old.demo); }
+  if ((await sql('select 1 from reviews where run_id=$1 limit 1', [id])).length) { const old = await getRun(id); return old && createRun({ kind: old.kind, device: old.device, title: old.title, steps: old.steps, about: old.profile.about }, old.demo); }
   const r = await sql("update runs set state='queued', stage='Ждёт очереди', error=null, result=null, finished_at=null, created_at=now() where id=$1 and state in ('done','failed') returning id", [id]);
   if (r.length) { await sql('delete from decisions where run_id=$1', [id]); await sql('delete from scans where run_id=$1', [id]); void work(); } return r.length ? id : null;
 }

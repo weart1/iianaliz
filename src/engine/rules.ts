@@ -28,7 +28,7 @@ const SEARCH = /поиск|найти|search|szukaj|^(q|s|query)$/i;
 const URGENT = /осталось\s+(всего\s+)?\d+|только сегодня|успей|до конца акции|\d{1,2}\s*:\s*\d{2}\s*:\s*\d{2}|only \d+ left|hurry|ends (today|in)|zosta(ło|ły) \d+|tylko dziś/i;
 const EXTRA = /отчеств|компани|организаци|должност|факс|рожден|откуда.*узнал|how did you|company|job title|middle name|birth|fax|gender|firma|stanowisko/i;
 
-const LANG: [RegExp, Lang][] = [[/рус|russ/i, 'ru'], [/англ|engl/i, 'en'], [/поль|pol/i, 'pl']], LANG_NAME = { ru: 'русский', en: 'английский', pl: 'польский' };
+const LANG: [RegExp, Lang][] = [[/(?<![а-яё])рус|russ/i, 'ru'], [/англ|engl/i, 'en'], [/поль|pol/i, 'pl']], LANG_NAME = { ru: 'русский', en: 'английский', pl: 'польский' };
 /** Приводит знак или код валюты к одному виду: «руб» и «₽» это одно и то же. */
 const coin = (s: string) => /₽|руб|rub/i.test(s) ? '₽' : /\$|usd/i.test(s) ? '$' : /€|eur/i.test(s) ? '€' : /£|gbp/i.test(s) ? '£' : /zł|pln/i.test(s) ? 'zł' : /₴|uah|грн/i.test(s) ? '₴' : /₸|kzt/i.test(s) ? '₸' : '';
 

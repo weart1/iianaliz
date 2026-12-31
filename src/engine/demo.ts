@@ -7,5 +7,5 @@ export const DEMO_PROFILE: Profile = { name: 'Норд Кофе (учебный 
 export const DEMOS: Record<Kind, RunInput> = {
   landing: { kind: 'landing', device: 'phone', title: 'Лендинг «Норд Кофе»', steps: [{ title: 'Лендинг', url: at('landing'), visits: null }] },
   quiz: { kind: 'quiz', device: 'phone', title: 'Квиз «Подбор кофе»', steps: [{ title: 'Квиз', url: at('quiz'), visits: null }] },
-  funnel: { kind: 'funnel', device: 'phone', title: 'Воронка «Норд Кофе»', steps: [{ title: 'Лендинг', url: at('landing'), visits: 5200 }, { title: 'Каталог', url: at('product'), visits: 2340 }, { title: 'Корзина', url: at('cart'), visits: 610 }, { title: 'Оформление', url: at('checkout'), visits: 128 }, { title: 'Заказ', url: '', visits: 47 }] }
+  funnel: { kind: 'funnel', device: 'phone', title: 'Воронка «Норд Кофе»', about: 'Люди приходят из рекламы на лендинг, выбирают кофе в каталоге и оформляют подписку. Главная цель: первая оплата. Промокод рассылаем только подписчикам в письмах.', steps: [{ title: 'Лендинг', url: at('landing'), visits: 5200 }, { title: 'Каталог', url: at('product'), visits: 2340 }, { title: 'Корзина', url: at('cart'), visits: 610 }, { title: 'Оформление', url: at('checkout'), visits: 128 }, { title: 'Заказ', url: '', visits: 47 }] }
 };
