@@ -22,6 +22,19 @@ main() {
   if [ -s /etc/caddy/Caddyfile ] && ! grep -q '^# iianaliz' /etc/caddy/Caddyfile && ! grep -q 'The Caddyfile is an easy way' /etc/caddy/Caddyfile; then stop 'на сервере уже настроен Caddy для другого сайта. Ничего не изменено'; fi
   if ! systemctl cat iianaliz.service >/dev/null 2>&1 && [ -n "$(ss -Hltn "( sport = :$port )")" ]; then stop "порт $port уже занят. Ничего не изменено"; fi
 
+  local ip host=${1:-}; ip=$(curl -4fsS --max-time 10 https://api.ipify.org)
+  if [ -z "$host" ] && [ -f "$conf/host" ]; then host=$(cat "$conf/host"); fi
+  host=${host:-${ip//./-}.sslip.io}
+  [[ $host =~ ^[A-Za-z0-9.-]+$ ]] || stop 'в адресе сайта лишние знаки'
+  points() { getent ahostsv4 "$1" 2>/dev/null | awk '{print $1}' | grep -qxF "$ip"; }
+  say "Проверяю, что $host ведёт на этот сервер ($ip)"
+  local try=0
+  until points "$host"; do
+    try=$((try + 1)); [ "$try" -le 30 ] || stop "$host пока не ведёт на $ip. Проверьте в Cloudflare запись A и что облачко серое (DNS only), затем запустите команду ещё раз. Ничего не изменено"
+    [ "$try" != 1 ] || echo 'Запись ещё не видна, жду до 5 минут'
+    resolvectl flush-caches 2>/dev/null || true; sleep 10
+  done
+
   say 'Ставлю программы'
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=300 update -q
@@ -53,10 +66,6 @@ main() {
   env PATH="$base/node/bin:$PATH" node_modules/.bin/playwright install-deps chromium
   as npm run browser
 
-  local host=${1:-}
-  if [ -z "$host" ] && [ -f "$conf/host" ]; then host=$(cat "$conf/host"); fi
-  if [ -z "$host" ]; then local ip; ip=$(curl -4fsS --max-time 10 https://api.ipify.org); host="${ip//./-}.sslip.io"; fi
-  [[ $host =~ ^[A-Za-z0-9.-]+$ ]] || stop 'в адресе сайта лишние знаки'
   echo "$host" > "$conf/host"
 
   # Свои настройки, например ANTHROPIC_API_KEY, пишите в /etc/iianaliz/env: обновление его не трогает.
@@ -98,6 +107,7 @@ $host {
 	reverse_proxy 127.0.0.1:$port
 }
 CADDY
+  if points "www.$host"; then printf 'www.%s {\n\tredir https://%s{uri}\n}\n' "$host" "$host" >> /etc/caddy/Caddyfile; fi
   caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || stop 'Caddy не принял настройки'
   if ufw status 2>/dev/null | grep -q '^Status: active'; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
 
