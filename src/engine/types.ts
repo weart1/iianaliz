@@ -55,11 +55,15 @@ export type Finding = Omit<Draft, 'targets' | 'patch' | 'frame'> & {
 export type Check = { rule: string; name: string; weight: number; ok: boolean; at?: number };
 /** Расход на Claude за один разбор. */
 export type Usage = { input: number; output: number; usd: number };
+/** Обезличенные цифры одной страницы за 30 дней. depth от 0 до 1. */
+export type ServiceId = 'posthog' | 'ga4' | 'plausible';
+export type PageStat = { visitors: number; phone: number; desktop: number; depth: number | null; seconds: number | null };
+export type Traffic = { service: ServiceId; pages: (PageStat | null)[]; error?: string };
 export type Screen = {
   n: number; title: string; url: string; file: string; w: number; h: number; view: number;
   visits: number | null; role?: 'start' | 'question' | 'contact' | 'result' | 'step';
 };
-export type Result = { screens: Screen[]; findings: Finding[]; checks: Check[]; ready: number; ai: 'off' | 'ok' | 'failed'; notes: string[]; version?: number; usage?: Usage };
+export type Result = { screens: Screen[]; findings: Finding[]; checks: Check[]; ready: number; ai: 'off' | 'ok' | 'failed'; notes: string[]; version?: number; usage?: Usage; traffic?: Traffic };
 
 export type StepInput = { title: string; url: string; visits: number | null };
 export type RunInput = { kind: Kind; device: Device; title: string; steps: StepInput[]; about?: string };

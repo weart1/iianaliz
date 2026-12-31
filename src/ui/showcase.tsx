@@ -21,6 +21,8 @@ const api: Api = {
   showcase: true, runs: async () => structuredClone(data.runs), run: find, profile: async () => data.profile,
   create: async b => ({ id: data.runs.find(r => 'demo' in b && r.kind === b.demo)?.id ?? data.runs[0].id }), retry: async id => ({ id }), remove: async () => {}, saveProfile: async () => {},
   decide: async (id, finding, status) => { const f = data.runs.find(r => r.id === id)?.result?.findings.find(f => f.id === finding); if (f) f.status = status; }, file: (id, n) => `shots/${id}/${n}`,
+  products: async () => ({ items: [], current: '', plan: null }), addProduct: async () => stop(), pickProduct: async () => stop(), removeProduct: async () => stop(),
+  analytics: async () => null, connect: async () => stop(), disconnect: async () => stop(), pages: async () => [],
   account: async () => ({ email: null, hosted: false }), signOut: async () => {}, removeAccount: async () => {},
   consent: async () => structuredClone(data.admin.consents), saveConsent: async () => stop(),
   admin: { get: view as Api['admin']['get'], post: (async (a: string, b: { run: string; key: string }) => a === 'grade' ? void graded.add(`${b.run} ${b.key}`) : stop()) as Api['admin']['post'] }

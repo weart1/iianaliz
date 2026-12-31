@@ -1,3 +1,4 @@
+import type { PlanId } from '../engine/plans';
 import type { Change, Gate, Score, AiPart } from '../engine/learn';
 import type { Sample, Tunes } from '../engine/brain';
 import type { Device, Finding, Kind, Profile, Screen } from '../engine/types';
@@ -47,6 +48,7 @@ export type Views = {
   facts: { items: FactRow[]; rules: { id: string; name: string }[] };
   consents: { allowed: boolean; at: string | null; history: { allowed: boolean; at: string }[]; examples: number; excluded: number; versions: number[] };
   journal: { id: number; at: string; who: string; role: string; action: string; detail: string }[];
+  clients: { id: number; email: string; plan: PlanId; products: number; used: number; runs: number; createdAt: string; lastAt: string }[];
   team: { id: number; login: string; name: string; role: Role; active: boolean; totp: boolean; temporary: boolean; createdAt: string; self: boolean }[];
 };
 export type SetRow = { id: number; total: number; sites: number; author: string; at: string; gone: number };

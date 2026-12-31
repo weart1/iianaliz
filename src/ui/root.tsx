@@ -14,6 +14,8 @@ const api: Api = {
   decide: (id, finding, status, reason = null) => call(`/api/runs/${id}`, 'POST', { action: 'decide', finding, status, reason }),
   profile: () => call('/api/project'), saveProfile: p => call('/api/project', 'PUT', p), file: (id, n) => `/api/files/${id}/${n}`,
   consent: () => call('/api/consent'), saveConsent: allowed => call('/api/consent', 'PUT', { allowed }),
+  products: () => call('/api/products'), addProduct: name => call('/api/products', 'POST', { name }), pickProduct: id => call('/api/products', 'PUT', { id }), removeProduct: id => call('/api/products', 'DELETE', { id }),
+  analytics: () => call('/api/analytics'), connect: (service, settings, secret) => call('/api/analytics', 'PUT', { service, settings, secret }), disconnect: () => call('/api/analytics', 'DELETE'), pages: () => call('/api/analytics?pages=1'),
   account: () => call('/api/account'), signOut: () => call('/api/auth/logout', 'POST', {}), removeAccount: () => call('/api/account', 'DELETE'),
   admin: { get: (v, p) => call(`/api/admin/${v}${p ? `?${new URLSearchParams(p)}` : ''}`), post: (a, b = {}) => call(`/api/admin/${a}`, 'POST', b) }
 };

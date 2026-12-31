@@ -6,10 +6,11 @@ import { UserError, parseUrl } from '../engine/safety';
 import { COOKIE as ADMIN, Denied, guard } from './auth';
 import { sql, tx } from './db';
 import { note } from './journal';
-import { createRun } from './runs';
-import { PROJECT, SHOTS, consent } from './training';
+import { idsOf } from './products';
+import { createRun, getProfile } from './runs';
+import { PROJECT, SHOTS, seen } from './training';
 
-export const SESSION = 'upvertly_session', OAUTH = 'upvertly_oauth', DAYS = 30;
+export const SESSION = 'upvertly_session', OAUTH = 'upvertly_oauth', PRODUCT = 'upvertly_product', DAYS = 30;
 const LINK_MIN = 20;
 /** Нет входа в кабинет. */
 export class SignedOut extends Denied { constructor() { super('Войдите в кабинет', 401); this.name = 'SignedOut'; } }
@@ -24,23 +25,31 @@ export const mail = () => !!(process.env.RESEND_API_KEY && process.env.MAIL_FROM
 export const origin = (req: Request) => hosted() ? `https://${process.env.APP_HOST!.split(',')[0].trim()}` : `http://${req.headers.get('host')}`;
 export const setCookie = (req: Request, name: string, value: string, seconds: number) => `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${origin(req).startsWith('https') ? '; Secure' : ''}`;
 
-type Account = { id: number; email: string; name: string; google_sub: string | null; project_id: string };
+type Account = { id: number; email: string; name: string; google_sub: string | null };
 async function account(req: Request) {
   const t = cookie(req, SESSION); if (!t) return null;
   return (await sql<Account>('select a.* from account_sessions s join accounts a on a.id=s.account_id where s.token=$1 and s.expires_at > now()', [digest(t)]))[0] ?? null;
 }
-/** Кабинет, с которым работает запрос. Владелец платформы без клиентского входа попадает в основной кабинет. */
-export async function workspace(req: Request): Promise<string> {
-  if (!hosted()) return PROJECT; const a = await account(req); if (a) return a.project_id;
-  const t = cookie(req, ADMIN), me = t && await guard(t).catch(() => null); if (me && me.role === 'owner') return PROJECT; throw new SignedOut();
+/** Чей это кабинет. null: владелец платформы, в том числе на своём компьютере. */
+export async function owner(req: Request): Promise<Account | null> {
+  if (!hosted()) return null; const a = await account(req); if (a) return a;
+  const t = cookie(req, ADMIN), me = t && await guard(t).catch(() => null); if (me && me.role === 'owner') return null; throw new SignedOut();
 }
-export async function whoami(req: Request): Promise<{ email: string | null; hosted: boolean }> { const p = await workspace(req), a = hosted() ? await account(req) : null; return { email: a && a.project_id === p ? a.email : null, hosted: hosted() }; }
+/** Продукт, с которым работает запрос. Чужой или удалённый номер в cookie ничего не откроет. */
+export async function workspace(req: Request): Promise<string> {
+  const a = await owner(req); if (!a) await getProfile(PROJECT);
+  const ids = await idsOf(a?.id ?? null), want = cookie(req, PRODUCT); return want && ids.includes(want) ? want : ids[0];
+}
+/** Продукт, которому принадлежит анализ. Ссылка на анализ открывается, даже если выбран другой продукт того же кабинета. */
+export async function holder(req: Request, run: string): Promise<string> {
+  const a = await owner(req), [r] = await sql<{ project_id: string }>('select r.project_id from runs r join projects p on p.id=r.project_id where r.id=$1 and p.account_id is not distinct from $2', [run, a?.id ?? null]); return r?.project_id ?? '';
+}
+export async function whoami(req: Request): Promise<{ email: string | null; hosted: boolean }> { return { email: (await owner(req))?.email ?? null, hosted: hosted() }; }
 
-/** Снимок видят хозяин кабинета и проверяющие, если это основной кабинет или клиент дал согласие. */
+/** Снимок видят хозяин кабинета и проверяющие, если это кабинет владельца или клиент дал согласие. */
 export async function maySee(req: Request, run: string) {
-  const [r] = await sql<{ project_id: string }>('select project_id from runs where id=$1', [run]); if (!r) return false;
-  if (r.project_id === await workspace(req).catch(e => { if (e instanceof Denied) return null; throw e; })) return true;
-  const t = cookie(req, ADMIN), me = t && await guard(t).catch(() => null); return !!me && can(me.role, 'review') && (r.project_id === PROJECT || !!(await consent(r.project_id))?.allowed);
+  if (await holder(req, run).catch(e => { if (e instanceof Denied) return ''; throw e; })) return true;
+  const t = cookie(req, ADMIN), me = t && await guard(t).catch(() => null); return !!me && can(me.role, 'review') && await seen(run);
 }
 
 // ---------- Вход ----------
@@ -57,12 +66,12 @@ export async function enter(p: Person) {
         // Google ручается не за каждый адрес: за чужой домен он мог проверить почту очень давно.
         if (a.google_sub || !g.sure) throw new UserError('This email already has an account. Sign in with an email link.'); await q('update accounts set google_sub=$2 where id=$1', [a.id, g.sub]);
       }
-      if (!a) { const id = randomBytes(8).toString('hex'); await q('insert into projects(id,profile) values ($1,$2)', [id, '{}']); [a] = await q<Account>('insert into accounts(email,google_sub,name,project_id) values ($1,$2,$3,$4) returning *', [email, g?.sub ?? null, (p.name ?? '').slice(0, 120), id]); }
+      if (!a) { [a] = await q<Account>('insert into accounts(email,google_sub,name) values ($1,$2,$3) returning *', [email, g?.sub ?? null, (p.name ?? '').slice(0, 120)]); await q('insert into projects(id,account_id,profile) values ($1,$2,$3)', [randomBytes(8).toString('hex'), a.id, '{}']); }
     }
     await q('update accounts set last_at=now() where id=$1', [a.id]); return a;
   });
   const token = secret(); await sql('delete from account_sessions where expires_at < now()'); await sql(`insert into account_sessions(token,account_id,expires_at) values ($1,$2, now() + interval '${DAYS} days')`, [digest(token), a.id]);
-  return { token, project: a.project_id };
+  return { token, project: (await idsOf(a.id))[0] };
 }
 /** Если человек оставил ссылку на главной, разбор начинается сразу после входа. */
 export async function landOn(project: string, page: string) {
@@ -72,8 +81,8 @@ export const pageOf = (raw: string | null | undefined) => { try { return raw?.tr
 export async function leave(req: Request) { const t = cookie(req, SESSION); if (t) await sql('delete from account_sessions where token=$1', [digest(t)]); }
 export async function removeAccount(req: Request) {
   const a = await account(req); if (!a) throw new SignedOut();
-  const runs = await sql<{ id: string }>('select id from runs where project_id=$1', [a.project_id]);
-  await sql('delete from login_links where email=$1', [a.email]); await sql('delete from projects where id=$1', [a.project_id]);
+  const runs = await sql<{ id: string }>('select id from runs where project_id in (select id from projects where account_id=$1)', [a.id]);
+  await sql('delete from login_links where email=$1', [a.email]); await sql('delete from accounts where id=$1', [a.id]);
   for (const r of runs) await rm(path.join(SHOTS, r.id), { recursive: true, force: true }); await note(null, 'Клиент удалил кабинет', `Анализов: ${runs.length}`);
 }
 

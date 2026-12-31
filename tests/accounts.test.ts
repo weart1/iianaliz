@@ -11,7 +11,7 @@ beforeAll(async () => {
   (globalThis as { __worker?: boolean }).__worker = true; // Разборы здесь не нужны, проверяем только доступ.
   vi.stubGlobal('fetch', async (u: string, o: { body: string | URLSearchParams }) => { if (u.includes('resend')) { mails.push(JSON.parse(o.body as string).text.match(/#t=(\S+)/)[1]); return Response.json({}); } return Response.json({ id_token: `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.x` }); });
   ({ sql } = await import('../src/server/db')); acc = await import('../src/server/accounts');
-  api.auth = await import('../src/app/api/auth/[step]/route') as unknown as R; api.runs = await import('../src/app/api/runs/route') as unknown as R; api.run = await import('../src/app/api/runs/[id]/route') as unknown as R; api.file = await import('../src/app/api/files/[run]/[file]/route') as unknown as R; api.project = await import('../src/app/api/project/route') as unknown as R; api.account = await import('../src/app/api/account/route') as unknown as R; api.consent = await import('../src/app/api/consent/route') as unknown as R;
+  api.auth = await import('../src/app/api/auth/[step]/route') as unknown as R; api.runs = await import('../src/app/api/runs/route') as unknown as R; api.run = await import('../src/app/api/runs/[id]/route') as unknown as R; api.file = await import('../src/app/api/files/[run]/[file]/route') as unknown as R; api.project = await import('../src/app/api/project/route') as unknown as R; api.account = await import('../src/app/api/account/route') as unknown as R; api.products = await import('../src/app/api/products/route') as unknown as R; api.consent = await import('../src/app/api/consent/route') as unknown as R;
 });
 afterAll(async () => { vi.unstubAllGlobals(); delete process.env.APP_HOST; await rm(dir, { recursive: true, force: true }); });
 const hit = (r: string, method: string, ck = '', body?: unknown, params: object = {}, q = '') => api[r][method](new Request(`https://app.example/x${q}`, { method, headers: { cookie: ck, 'x-forwarded-for': '9.9.9.9' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), { params: Promise.resolve(params as never) });
@@ -41,20 +41,35 @@ describe('регистрация', () => {
     for (const p of [byGoogle({ sub: '2', email: 'x@gmail.com' }, false), byGoogle({ sub: '2', email: 'x@gmail.com', aud: 'other' }), byGoogle({ sub: '2', email: 'x@gmail.com', nonce: 'z' }), byGoogle({ sub: '2', email: 'x@gmail.com', exp: 1 }), byGoogle({ sub: '2', email: 'x@gmail.com', email_verified: false }), byGoogle({ sub: '2', email: 'ann@firm.example' })]) { const r = await p; expect(r.headers.get('location')).toContain('/login?error='); expect(ck(r)).toBeUndefined(); }
     const r = await byGoogle({ sub: '3', email: 'ann@firm.example', hd: 'firm.example' }); expect(await (await hit('runs', 'GET', ck(r))).json()).toHaveLength(1);
   });
-  it('пределы: три сразу, десять за сутки, пять писем в час', async () => {
+  it('пределы: три сразу, суточный предел, пять писем в час', async () => {
     const s = () => hit('runs', 'POST', b, { demo: 'quiz' }); for (let i = 0; i < 3; i++) expect((await s()).status).toBe(201); expect((await (await s()).json()).error).toContain('можно три');
-    await sql("update runs set state='failed'"); await sql("insert into starts select project_id from accounts, generate_series(1,7) where email='bob@gmail.com'"); expect((await (await s()).json()).error).toContain('10 анализов');
+    await sql("update runs set state='failed'"); await sql("insert into starts select id, 'x', 0 from accounts, generate_series(1,47) where email='bob@gmail.com'"); expect((await (await s()).json()).error).toContain('50 анализов'); await sql("delete from starts where run_id='x'");
     for (let i = 0; i < 5; i++) await hit('auth', 'POST', '', { email: 'c@d.example' }, { step: 'email' }); expect((await hit('auth', 'POST', '', { email: 'C@d.example' }, { step: 'email' })).status).toBe(400);
+  });
+  it('страницы считаются по тарифу, удаление их не возвращает, неудача возвращает', async () => {
+    const go = (n: number) => hit('runs', 'POST', b, { kind: 'funnel', device: 'phone', steps: Array.from({ length: n }, (_, i) => ({ url: `https://firm.example/${i}` })) }), used = async () => (await (await hit('products', 'GET', b)).json()).plan.used;
+    expect((await (await go(4)).json()).error).toContain('осталось 3'); const { id } = await (await go(2)).json(); expect(await used()).toBe(2); await hit('run', 'DELETE', b, undefined, { id }); expect(await used()).toBe(2); expect((await go(2)).status).toBe(400);
+    const x = await (await go(1)).json(); expect(await used()).toBe(3); await (await import('../src/server/products')).refund(x.id); expect(await used()).toBe(2); await sql("update runs set state='failed'");
+    await sql("update accounts set plan='pro' where email='bob@gmail.com'"); await sql("update starts set at = now() - interval '40 days'"); expect(await used()).toBe(0);
+  });
+  it('продукты разделены, предел тарифа держится, чужой продукт не выбрать', async () => {
+    const add = (name: string) => hit('products', 'POST', b, { name }), r = await add('Второй'), pc = ck(r, 'upvertly_product'), two = `${b}; ${pc}`, id = pc.split('=')[1]; expect(await (await hit('runs', 'GET', two)).json()).toEqual([]); expect((await (await hit('project', 'GET', two)).json()).name).toBe('Второй');
+    const own = (await (await hit('runs', 'GET', b)).json())[0].id; expect((await hit('run', 'GET', two, undefined, { id: own })).status).toBe(200);
+    expect((await add('Третий')).status).toBe(200); expect((await (await add('Лишний')).json()).error).toContain('продуктов: 3');
+    expect((await hit('products', 'PUT', a, { id })).status).toBe(400); expect((await hit('products', 'DELETE', a, { id })).status).toBe(400); expect((await (await hit('project', 'GET', `${a}; ${pc}`)).json()).name).toBe('');
+    expect((await (await hit('consent', 'GET', two)).json()).allowed).toBe(true);
+    await sql("update accounts set plan='starter' where email='bob@gmail.com'"); expect((await (await hit('runs', 'POST', two, { demo: 'quiz' })).json()).error).toContain('только для просмотра');
+    expect((await hit('products', 'DELETE', b, { id })).status).toBe(200); expect((await (await hit('products', 'GET', two)).json()).items).toHaveLength(2);
   });
   it('просроченный сеанс и выход закрывают кабинет, удаление стирает всё', async () => {
     const c = ck(await byMail('ann@firm.example')); await hit('auth', 'POST', c, {}, { step: 'logout' }); expect((await hit('runs', 'GET', c)).status).toBe(401);
-    expect((await hit('account', 'DELETE', a)).status).toBe(200); expect((await hit('runs', 'GET', a)).status).toBe(401); expect(await sql('select 1 from runs where id=$1', [run])).toEqual([]); expect(await sql("select 1 from accounts where email='ann@firm.example'")).toEqual([]);
+    expect((await hit('account', 'DELETE', a)).status).toBe(200); expect((await hit('runs', 'GET', a)).status).toBe(401); expect(await sql('select 1 from runs where id=$1', [run])).toEqual([]); expect(await sql("select 1 from accounts where email='ann@firm.example'")).toEqual([]); expect(await sql('select 1 from projects where account_id is null and id<>\'main\'')).toEqual([]);
     await sql("update account_sessions set expires_at=now()"); expect((await hit('runs', 'GET', b)).status).toBe(401);
   });
   it('команда видит клиента только с согласия, владелец попадает в основной кабинет', async () => {
     const auth = await import('../src/server/auth'), admin = await import('../src/server/admin'), log = vi.spyOn(console, 'log').mockImplementation(() => {}); await auth.status(undefined); const code = String(log.mock.calls.at(-1)![0]).slice(-8); log.mockRestore();
     const t = await auth.setup({ login: 'boss', name: 'Б', password: 'длинный пароль 1', code }), adm = `iianaliz_admin=${t}`; expect((await hit('runs', 'GET', adm)).status).toBe(401); await sql('update members set totp_on=true'); expect(await (await hit('account', 'GET', adm)).json()).toEqual({ email: null, hosted: true });
-    const [{ project_id: p }] = await sql<{ project_id: string }>("select project_id from accounts where email='bob@gmail.com'"), seen = async () => (await admin.view('runs', t, new URLSearchParams()) as { title: string | null }[])[0].title; expect(await seen()).not.toBeNull(); await (await import('../src/server/training')).setConsent(false, p); expect(await seen()).toBeNull();
+    const [{ project_id: p }] = await sql<{ project_id: string }>("select p.id as project_id from projects p join accounts a on a.id=p.account_id where email='bob@gmail.com' order by p.created_at limit 1"), seen = async () => (await admin.view('runs', t, new URLSearchParams()) as { title: string | null }[])[0].title; expect(await seen()).not.toBeNull(); await (await import('../src/server/training')).setConsent(false, p); expect(await seen()).toBeNull();
   });
   it('вход выключен, пока нет ключей', async () => { delete process.env.GOOGLE_CLIENT_ID; delete process.env.MAIL_FROM; expect(await (await hit('auth', 'GET', '', undefined, { step: 'options' })).json()).toEqual({ google: false, email: false }); expect((await hit('auth', 'GET', '', undefined, { step: 'google' })).status).toBe(404); expect(acc.google()).toBe(false); });
 });

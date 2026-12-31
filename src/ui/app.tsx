@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Kind } from '../engine/types';
 import { Provider, Link, useApp, type Api } from './ctx';
+import { Analytics, PlanPage, Products } from './cabinet';
 import { Icon } from './icons';
 import { Home, NewRun } from './home';
 import { Report } from './report';
@@ -12,7 +13,7 @@ import { ROLES, can, type Views } from '../admin/shared';
 const NAV: Nav[] = [
   ['/', 'Главная', 'home'],
   ['/runs', 'Анализы', 'inbox', [['/runs/landing', 'Лендинги'], ['/runs/quiz', 'Квизы'], ['/runs/funnel', 'Воронки']]],
-  ['/ideas', 'Рекомендации', 'bulb'], ['/briefs', 'Задания', 'file'], ['/market', 'Рынок и товар', 'globe'], ['/privacy', 'Данные и согласия', 'shield']
+  ['/ideas', 'Рекомендации', 'bulb'], ['/briefs', 'Задания', 'file'], ['/market', 'Рынок и товар', 'globe'], ['/analytics', 'Аналитика', 'gauge'], ['/plan', 'Тариф', 'coins'], ['/privacy', 'Данные и согласия', 'shield']
 ];
 const Mark = () => <svg className="mark" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#29a5db" /><path d="M8 19v-5M14 19V9M20 19v-7" stroke="#fff" strokeWidth="3.2" strokeLinecap="round" /></svg>;
 
@@ -22,6 +23,7 @@ function Side({ fold, close, who }: { fold: () => void; close: () => void; who: 
   const nav = admin ? ready ? ADMIN_NAV.filter(n => !n[4] || can(me.role, n[4])) : [] : NAV;
   return <aside className="side" aria-label="Меню">
     <div className="brand"><Link to={admin ? '/admin' : '/'} aria-label="На главную"><Mark /></Link><button onClick={fold} aria-label="Свернуть или развернуть меню"><Icon n="panel" /></button></div>
+    {!admin && <Products />}
     {admin ? <p className="zone"><Icon n="lock" /><span className="t">Админка</span></p> : <Link to="/new" className="search" onClick={close}><Icon n="plus" /><span className="t">Новый анализ</span></Link>}
     <nav className="nav" aria-label="Разделы">{nav.map(([to, t, ic, sub]) => <div key={to}>
       <Link to={to} onClick={close} title={t} {...on(to)}><Icon n={ic} /><span className="t">{t}</span></Link>
@@ -45,6 +47,8 @@ function Route() {
   if (a === 'briefs') return <Briefs />;
   if (a === 'brief' && b) return <BriefPage key={b} id={b} />;
   if (a === 'market') return <Market />;
+  if (a === 'analytics') return <Analytics />;
+  if (a === 'plan') return <PlanPage />;
   if (a === 'privacy') return <Privacy />;
   if (a === 'admin') return <Admin page={b} />;
   return <div className="wrap"><h1 className="page-title">Такой страницы нет</h1><Link to="/" className="btn">На главную</Link></div>;

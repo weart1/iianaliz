@@ -3,6 +3,7 @@ import type { Finding, Run, Screen, Shot, Status } from '../engine/types';
 import { FEW, drops, gain, worstStep } from '../engine/funnel';
 import { num, plural } from '../engine/words';
 import { CERT, KIND, LEVEL, Link, adviceWord, useApp, useData, when } from './ctx';
+import { TrafficCard } from './cabinet';
 import { Icon } from './icons';
 
 type Decide = (f: Finding, s: Status, reason?: string) => void;
@@ -44,6 +45,7 @@ function Body({ run, decide }: { run: Run; decide: Decide }) {
     {r.findings.length > 0 && <div className="lead"><section className="card pad"><h2>Начните с этого</h2><ol className="first">{top.map(f => <li key={f.id}><button onClick={() => jump(f)}><span className="pin">{f.n}</span><span><b>{f.title}</b><small>{f.replace}</small></span><Icon n="right" /></button></li>)}</ol></section>
       <section className="card pad"><h2>Проверки</h2><p className="score"><b>{ok}</b> из {r.checks.length} пройдено</p><div className="meter" aria-hidden="true"><span style={{ width: `${ok / Math.max(1, r.checks.length) * 100}%` }} /></div><p className="muted">Это доля пройденных правил, а не вероятность продажи. Рост продаж покажет только тест на ваших посетителях.</p>
         <details><summary>Показать все проверки</summary><ul className="checks">{[...r.checks].sort((a, b) => +a.ok - +b.ok).map((c, i) => <li key={i} className={c.ok ? 'ok' : 'no'}><Icon n={c.ok ? 'check' : 'x'} />{c.name}<span className="sr">{c.ok ? ': пройдена' : ': не пройдена'}</span></li>)}</ul></details></section></div>}
+    <TrafficCard run={run} />
     {run.kind === 'funnel' && <Funnel run={run} pick={setScreen} screen={screen} />}
     {run.kind === 'quiz' && <Strip run={run} pick={setScreen} screen={screen} />}
     {run.profile.about && <details className="card pad about"><summary>Как всё устроено, со слов компании</summary><p>{run.profile.about}</p>{r.ai !== 'ok' && !api.showcase && <small>В этот раз Claude не участвовал, поэтому объяснение попало только в задание, а на советы не повлияло.</small>}</details>}

@@ -9,6 +9,8 @@ import type { Kind, Result } from '../engine/types';
 import * as auth from './auth';
 import { sql } from './db';
 import { note } from './journal';
+import { PLANS, type PlanId } from '../engine/plans';
+import { usedPages } from './products';
 import { retryRun } from './runs';
 import * as tr from './training';
 
@@ -113,6 +115,8 @@ const VIEWS: V = {
   } },
   consents: { perm: 'consents', get: () => consents() },
   journal: { perm: 'journal', get: async (_, p) => { const q = `%${(p.get('q') ?? '').slice(0, 80).replace(/[\\%_]/g, '\\$&')}%`; return (await sql<{ id: number; at: Date; who: string; role: string; action: string; detail: string }>('select * from journal where who ilike $1 or action ilike $1 or detail ilike $1 order by id desc limit 200', [q])).map(j => ({ ...j, at: iso(j.at) })); } },
+  // Только почта, тариф и расход. Содержимое анализов здесь не показываем.
+  clients: { perm: 'team', get: async () => Promise.all((await sql<{ id: number; email: string; plan: PlanId; products: number; runs: number; created_at: Date; last_at: Date }>('select a.*, (select count(*)::int from projects where account_id=a.id) as products, (select count(*)::int from runs where project_id in (select id from projects where account_id=a.id) and not demo) as runs from accounts a order by last_at desc limit 300')).map(async a => ({ id: a.id, email: a.email, plan: a.plan, products: a.products, used: await usedPages(a.id, PLANS[a.plan].once), runs: a.runs, createdAt: iso(a.created_at), lastAt: iso(a.last_at) }))) },
   team: { perm: 'team', get: async me => (await sql<{ id: number; login: string; name: string; role: Role; active: boolean; totp_on: boolean; temporary: boolean; created_at: Date }>('select * from members order by id')).map(m => ({ id: m.id, login: m.login, name: m.name, role: m.role, active: m.active, totp: m.totp_on, temporary: m.temporary, createdAt: iso(m.created_at), self: m.id === me.id })) }
 };
 /** Без номера кабинета показывает всю платформу: это нужно админке. */
@@ -153,6 +157,7 @@ const ACTIONS: Record<string, (token: string | undefined, body: unknown) => Prom
     await sql("update facts set state='approved', approved_by=$2 where id=$1", [b.id, me.id]); await note(me, 'Утверждён факт', f.text);
   }),
   'fact-archive': act('facts', one, async (me, b) => { const [f] = await sql<{ text: string }>("update facts set state='archived' where id=$1 returning text", [b.id]); if (!f) throw new UserError('Факт не найден'); await note(me, 'Факт убран', f.text); }),
+  'client-plan': act('team', z.object({ id, plan: z.enum(['free', 'starter', 'pro', 'elite']) }), async (me, b) => { const [a] = await sql<{ email: string }>('update accounts set plan=$2 where id=$1 returning email', [b.id, b.plan]); if (!a) throw new UserError('Клиент не найден'); await note(me, 'Изменён тариф клиента', `№${b.id}: ${PLANS[b.plan].name}`); }),
   'member-add': act('team', z.object({ login, name: text(80, 1), role }), (me, b) => auth.addMember(me, b)), 'member-set': act('team', z.object({ id, role, active: z.boolean() }), (me, b) => auth.setMember(me, b.id, b)), 'member-reset': act('team', one, (me, b) => auth.resetMember(me, b.id))
 };
 export async function action(name: string, token: string | undefined, body: unknown): Promise<Out | null> { return Object.hasOwn(ACTIONS, name) ? ACTIONS[name](token, body) : null; }

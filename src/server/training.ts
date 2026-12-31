@@ -31,7 +31,8 @@ export async function consent(p = PROJECT) { const [c] = await sql<{ id: number;
 /** Разрешил ли обучение хоть один кабинет. */
 export const anyConsent = async () => (await sql('select 1 from (select distinct on (project_id) allowed from consents order by project_id, id desc) c where allowed limit 1')).length > 0;
 /** Какие анализы видит команда: основной кабинет и клиенты, которые дали согласие. */
-export const OPEN = `(project_id='${PROJECT}' or (select allowed from consents c where c.project_id=runs.project_id order by c.id desc limit 1))`;
+export const OPEN = `(project_id in (select id from projects where account_id is null) or (select allowed from consents c where c.project_id=runs.project_id order by c.id desc limit 1))`;
+export const seen = async (run: string) => (await sql(`select 1 from runs where id=$1 and ${OPEN}`, [run])).length > 0;
 /** Отказ сразу исключает все примеры. Новое согласие возвращает их и подхватывает уже готовые оценки. */
 export async function setConsent(allowed: boolean, p = PROJECT) {
   if ((await consent(p))?.allowed === allowed) return;
@@ -68,7 +69,7 @@ async function settle(run: string, key: string) {
   return true;
 }
 export async function grade(me: Me, b: { run: string; key: string; grade: Grade; reason: string | null; fix: string | null }) {
-  const r = await runRow(b.run), t = r && !r.demo && targetsOf(r.result).find(t => t.key === b.key); if (!t || r.project_id !== PROJECT && !(await consent(r.project_id))?.allowed) throw new UserError('Этот совет уже не найти: разбор удалён, запущен заново или клиент отозвал согласие');
+  const r = await runRow(b.run), t = r && !r.demo && targetsOf(r.result).find(t => t.key === b.key); if (!t || !await seen(r.id)) throw new UserError('Этот совет уже не найти: разбор удалён, запущен заново или клиент отозвал согласие');
   if (!GRADES[t.state].some(g => g[0] === b.grade)) throw new UserError('Такая оценка здесь не подходит');
   const fix = b.fix?.trim() || null, reason = b.grade === 'right' ? null : b.reason; if (b.grade !== 'right' && !REASONS[b.grade].includes(reason ?? '')) throw new UserError('Выберите причину'); if (b.grade === 'inexact' && !fix) throw new UserError('Напишите, как должно быть');
   const all = await sql<ReviewRow>('select * from reviews where run_id=$1 and key=$2 order by id', [b.run, b.key]), mine = all.filter(x => x.member_id === me.id).at(-1), solo = await reviewers() < 2;

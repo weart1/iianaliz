@@ -1,0 +1,54 @@
+import { randomBytes } from 'node:crypto';
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
+import { PLANS, type PlanId } from '../engine/plans';
+import type { Profile } from '../engine/types';
+import { UserError } from '../engine/safety';
+import { sql, tx, type Sql } from './db';
+import { SHOTS, consent } from './training';
+
+export type Product = { id: string; name: string; country: string; locked: boolean };
+export type Cabinet = { items: Product[]; current: string; plan: { id: PlanId; used: number } | null };
+type Row = { id: string; profile: Profile };
+const ORDER = "order by (id='main') desc, created_at, id";
+/** Без клиента это продукты владельца платформы. */
+export const idsOf = async (account: number | null, q: Sql = sql) => (await q<{ id: string }>(`select id from projects where account_id is not distinct from $1 ${ORDER}`, [account])).map(r => r.id);
+const planOf = async (account: number, q: Sql = sql) => PLANS[(await q<{ plan: PlanId }>('select plan from accounts where id=$1', [account]))[0].plan];
+/** Страницы, потраченные в этом месяце по UTC, а на бесплатном тарифе за всё время. */
+export const usedPages = async (account: number, once: boolean | undefined, q: Sql = sql) => Number((await q<{ n: number }>(`select coalesce(sum(pages),0)::int as n from starts where account_id=$1${once ? '' : " and at >= date_trunc('month', now() at time zone 'UTC') at time zone 'UTC'"}`, [account]))[0].n);
+
+export async function cabinet(account: number | null, current: string): Promise<Cabinet> {
+  const rows = await sql<Row>(`select id, profile from projects where account_id is not distinct from $1 ${ORDER}`, [account]), plan = account === null ? null : await planOf(account);
+  return { current, items: rows.map((r, i) => ({ id: r.id, name: r.profile.name || r.profile.product || (i ? `Продукт ${i + 1}` : 'Мой продукт'), country: r.profile.country ?? '', locked: !!plan && i >= plan.products })), plan: plan && { id: plan.id, used: await usedPages(account!, plan.once) } };
+}
+export async function addProduct(account: number | null, name: string) {
+  const id = randomBytes(8).toString('hex'), [first] = await idsOf(account), agreed = first ? (await consent(first))?.allowed : false;
+  await tx(async q => {
+    if (account !== null) { await q('select 1 from accounts where id=$1 for update', [account]); const plan = await planOf(account, q); if ((await idsOf(account, q)).length >= plan.products) throw new UserError(`На тарифе ${plan.name} можно вести продуктов: ${plan.products}. Больше даёт следующий тариф`); }
+    await q('insert into projects(id,account_id,profile) values ($1,$2,$3)', [id, account, JSON.stringify({ name })]);
+    // Согласие даётся на весь кабинет, поэтому новый продукт его наследует.
+    if (agreed) await q('insert into consents(project_id,allowed) values ($1,true)', [id]);
+  });
+  return id;
+}
+export async function removeProduct(account: number | null, id: string) {
+  if (id === 'main') throw new UserError('Основной продукт удалить нельзя');
+  const ids = await idsOf(account); if (!ids.includes(id)) throw new UserError('Продукт не найден'); if (ids.length < 2) throw new UserError('Это единственный продукт. Чтобы удалить всё, удалите кабинет');
+  const runs = await sql<{ id: string }>('select id from runs where project_id=$1', [id]); await sql('delete from projects where id=$1', [id]);
+  for (const r of runs) await rm(path.join(SHOTS, r.id), { recursive: true, force: true });
+}
+
+/** Проверяет тариф и записывает расход. У владельца платформы пределов нет. */
+export async function spend(product: string, run: string, pages: number) {
+  const [p] = await sql<{ account_id: number | null }>('select account_id from projects where id=$1', [product]), account = p?.account_id ?? null; if (account === null) return;
+  await tx(async q => {
+    await q('select 1 from accounts where id=$1 for update', [account]); const plan = await planOf(account, q);
+    if ((await idsOf(account, q)).indexOf(product) >= plan.products) throw new UserError(`На тарифе ${plan.name} этот продукт доступен только для просмотра`);
+    const [c] = await q<{ day: number; now: number }>("select (select count(*)::int from starts where account_id=$1 and at > now() - interval '1 day') as day, (select count(*)::int from runs where project_id in (select id from projects where account_id=$1) and state in ('queued','running')) as now", [account]), max = Number(process.env.RUNS_PER_DAY) || 50;
+    if (c.now >= 3) throw new UserError('Дождитесь конца начатых анализов: одновременно можно три'); if (c.day >= max) throw new UserError(`За сутки можно сделать ${max} анализов. Попробуйте завтра`);
+    const left = Math.max(0, plan.pages - await usedPages(account, plan.once, q)); if (pages > left) throw new UserError(`Нужно страниц: ${pages}, а на тарифе ${plan.name} осталось ${left}.${plan.once ? '' : ' Лимит обновится первого числа.'}`);
+    await q('insert into starts(account_id,run_id,pages) values ($1,$2,$3)', [account, run, pages]);
+  });
+}
+/** Неудачный анализ страниц не тратит. */
+export const refund = (run: string) => sql('update starts set pages=0 where run_id=$1 and at=(select max(at) from starts where run_id=$1)', [run]);

@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import type { Device, Kind, Run, StepInput } from '../engine/types';
+import { SERVICES } from '../engine/traffic';
 import { KIND, Link, adviceWord, useApp, useData, when } from './ctx';
 import { Icon } from './icons';
 import { Flag } from './picker';
@@ -22,6 +23,9 @@ const HINT: Record<Kind, string> = {
 export function NewRun({ kind: first = 'landing' }: { kind?: Kind }) {
   const { api, go, say } = useApp(), [kind, setKind] = useState<Kind>(first), [device, setDevice] = useState<Device>('phone'), [steps, setSteps] = useState(START[first]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [about, setAbout] = useState('');
   const profile = useData(api.profile, 'profile').data, place = placeOf(profile?.country ?? '');
+  const source = useData(async () => ({ now: await api.analytics() }), 'analytics').data?.now, own = steps.some(s => s.visits !== null), ph = source && !own ? 'возьмём сами' : 'число';
+  // Ссылка из списка страниц аналитики.
+  useEffect(() => { const u = new URLSearchParams(location.search).get('url'); if (u) setSteps(s => s.map((x, i) => i ? x : { ...x, url: u })); }, []);
   const pick = (k: Kind) => { setKind(k); setError(''); setSteps(s => { const n = START[k](); n[0].url = s[0].url; return n; }); };
   const edit = (i: number, p: Partial<StepInput>) => setSteps(s => s.map((x, j) => j === i ? { ...x, ...p } : x));
   const submit = async (e: FormEvent) => {
@@ -40,9 +44,10 @@ export function NewRun({ kind: first = 'landing' }: { kind?: Kind }) {
         {steps.map((s, i) => <div key={i} className="st"><b>{i + 1}</b>
           <input aria-label={`Название шага ${i + 1}`} value={s.title} maxLength={80} onChange={e => edit(i, { title: e.target.value })} />
           <input aria-label={`Ссылка шага ${i + 1}`} inputMode="url" placeholder={i === steps.length - 1 ? 'можно не указывать' : 'https://'} value={s.url} onChange={e => edit(i, { url: e.target.value })} />
-          <input aria-label={`Посетителей на шаге ${i + 1}`} inputMode="numeric" placeholder="число" value={s.visits ?? ''} onChange={e => { const d = e.target.value.replace(/\D/g, '').slice(0, 9); edit(i, { visits: d ? +d : null }); }} />
+          <input aria-label={`Посетителей на шаге ${i + 1}`} inputMode="numeric" placeholder={ph} value={s.visits ?? ''} onChange={e => { const d = e.target.value.replace(/\D/g, '').slice(0, 9); edit(i, { visits: d ? +d : null }); }} />
           <button type="button" className="btn icon" aria-label={`Удалить шаг ${i + 1}`} disabled={steps.length < 3} onClick={() => setSteps(x => x.filter((_, j) => j !== i))}><Icon n="x" /></button></div>)}
         {steps.length < 8 && <button type="button" className="btn white" onClick={() => setSteps(s => [...s, blank(`Шаг ${s.length + 1}`)])}><Icon n="plus" />Добавить шаг</button>}</div>}
+    {kind === 'funnel' && <p className="muted hint src-line">{source ? own ? 'Вы вписали свои числа, поэтому аналитику для потерь не используем.' : `Если оставить числа пустыми, возьмём посетителей за 30 дней из ${SERVICES[source.service]}. Для шага без ссылки чисел не будет.` : <>Числа можно не вводить вручную: <Link to="/analytics" className="text">подключите аналитику</Link>.</>}</p>}
     <Voice label={ABOUT[kind][0]} hint={ABOUT[kind][1]} value={about} onChange={setAbout} />
     {error && <p className="err" role="alert">{error}</p>}
     <div className="row">

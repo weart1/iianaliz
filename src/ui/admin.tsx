@@ -2,6 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { ROLES, can, type Perm, type Role, type Views } from '../admin/shared';
 import { num, plural } from '../engine/words';
 import { KIND, Link, useAct, useApp, useData, when } from './ctx';
+import { Clients } from './cabinet';
 import { Icon, type IconName } from './icons';
 import { Examples, Facts, Review, Task, Training, VersionPage, Versions } from './train';
 
@@ -9,7 +10,7 @@ export type Nav = [string, string, IconName, [string, string][]?, Perm?];
 export const ADMIN_NAV: Nav[] = [
   ['/admin', 'Обзор', 'home'], ['/admin/runs', 'Анализы', 'inbox'], ['/admin/review', 'Проверка', 'eye', undefined, 'review'],
   ['/admin/training', 'Дообучение', 'cap', [['/admin/examples', 'Примеры'], ['/admin/versions', 'Версии']], 'examples'],
-  ['/admin/facts', 'База знаний', 'book'], ['/admin/consents', 'Согласия', 'shield', undefined, 'consents'], ['/admin/journal', 'Журнал', 'scroll', undefined, 'journal'], ['/admin/team', 'Команда', 'users', undefined, 'team']
+  ['/admin/facts', 'База знаний', 'book'], ['/admin/consents', 'Согласия', 'shield', undefined, 'consents'], ['/admin/journal', 'Журнал', 'scroll', undefined, 'journal'], ['/admin/clients', 'Клиенты', 'store', undefined, 'team'], ['/admin/team', 'Команда', 'users', undefined, 'team']
 ];
 
 export function Admin({ page }: { page: string }) {
@@ -31,6 +32,7 @@ export function Admin({ page }: { page: string }) {
   if (page === 'facts') return <Facts />;
   if (page === 'consents') return <Consents />;
   if (page === 'journal') return <Journal />;
+  if (page === 'clients') return <Clients />;
   if (page === 'team') return <Team />;
   if (page === 'account') return <Account />;
   return <div className="wrap"><h1 className="page-title">Такого раздела нет</h1><Link to="/admin" className="btn">К обзору</Link></div>;

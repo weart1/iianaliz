@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Kind, Profile, Run, RunInput, Status } from '../engine/types';
+import type { Kind, Profile, Run, RunInput, ServiceId, Status } from '../engine/types';
+import type { Connection, PageRow } from '../server/analytics';
+import type { Cabinet } from '../server/products';
 import type { Views } from '../admin/shared';
 
 export type Api = {
@@ -14,6 +16,8 @@ export type Api = {
   admin: { get: <K extends keyof Views>(view: K, params?: Record<string, string>) => Promise<Views[K]>; post: <T = unknown>(action: string, body?: object) => Promise<T> };
   /** Кто вошёл. На своём компьютере входа нет и почты тоже. */
   account: () => Promise<{ email: string | null; hosted: boolean }>; signOut: () => Promise<unknown>; removeAccount: () => Promise<unknown>;
+  products: () => Promise<Cabinet>; addProduct: (name: string) => Promise<unknown>; pickProduct: (id: string) => Promise<unknown>; removeProduct: (id: string) => Promise<unknown>;
+  analytics: () => Promise<Connection | null>; connect: (service: ServiceId, settings: Record<string, string>, secret: string) => Promise<Connection | null>; disconnect: () => Promise<unknown>; pages: () => Promise<PageRow[]>;
   /** Витрина: готовые примеры без сервера. */
   showcase?: boolean;
 };
