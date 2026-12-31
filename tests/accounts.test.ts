@@ -41,9 +41,9 @@ describe('регистрация', () => {
     for (const p of [byGoogle({ sub: '2', email: 'x@gmail.com' }, false), byGoogle({ sub: '2', email: 'x@gmail.com', aud: 'other' }), byGoogle({ sub: '2', email: 'x@gmail.com', nonce: 'z' }), byGoogle({ sub: '2', email: 'x@gmail.com', exp: 1 }), byGoogle({ sub: '2', email: 'x@gmail.com', email_verified: false }), byGoogle({ sub: '2', email: 'ann@firm.example' })]) { const r = await p; expect(r.headers.get('location')).toContain('/login?error='); expect(ck(r)).toBeUndefined(); }
     const r = await byGoogle({ sub: '3', email: 'ann@firm.example', hd: 'firm.example' }); expect(await (await hit('runs', 'GET', ck(r))).json()).toHaveLength(1);
   });
-  it('пределы: три сразу, суточный предел, пять писем в час', async () => {
-    const s = () => hit('runs', 'POST', b, { demo: 'quiz' }); for (let i = 0; i < 3; i++) expect((await s()).status).toBe(201); expect((await (await s()).json()).error).toContain('можно три');
-    await sql("update runs set state='failed'"); await sql("insert into starts select id, 'x', 0 from accounts, generate_series(1,47) where email='bob@gmail.com'"); expect((await (await s()).json()).error).toContain('50 анализов'); await sql("delete from starts where run_id='x'");
+  it('пределы: на Free два сразу, суточный предел, пять писем в час', async () => {
+    const s = () => hit('runs', 'POST', b, { demo: 'quiz' }); for (let i = 0; i < 2; i++) expect((await s()).status).toBe(201); expect((await (await s()).json()).error).toContain('можно поставить в очередь 2');
+    await sql("update runs set state='failed'"); await sql("insert into starts select id, 'x', 0 from accounts, generate_series(1,48) where email='bob@gmail.com'"); expect((await (await s()).json()).error).toContain('50 анализов'); await sql("delete from starts where run_id='x'");
     for (let i = 0; i < 5; i++) await hit('auth', 'POST', '', { email: 'c@d.example' }, { step: 'email' }); expect((await hit('auth', 'POST', '', { email: 'C@d.example' }, { step: 'email' })).status).toBe(400);
   });
   it('страницы считаются по тарифу, удаление их не возвращает, неудача возвращает', async () => {
@@ -51,6 +51,10 @@ describe('регистрация', () => {
     expect((await (await go(4)).json()).error).toContain('осталось 3'); const { id } = await (await go(2)).json(); expect(await used()).toBe(2); await hit('run', 'DELETE', b, undefined, { id }); expect(await used()).toBe(2); expect((await go(2)).status).toBe(400);
     const x = await (await go(1)).json(); expect(await used()).toBe(3); await (await import('../src/server/products')).refund(x.id); expect(await used()).toBe(2); await sql("update runs set state='failed'");
     await sql("update accounts set plan='pro' where email='bob@gmail.com'"); await sql("update starts set at = now() - interval '40 days'"); expect(await used()).toBe(0);
+  });
+  it('цены и лимиты на лендинге совпадают с настоящими', async () => {
+    const { PLANS } = await import('../src/engine/plans'), html = await (await import('node:fs/promises')).readFile('public/landing.html', 'utf8');
+    for (const p of Object.values(PLANS)) { const card = html.split(`data-plan="${p.id}"`)[1]?.split('</article>')[0] ?? ''; expect(card).toContain(`>$${p.price}<`); expect(card).toContain(`<b>${p.pages} pages</b>`); expect(card).toMatch(new RegExp(`<b>${p.products} products?</b>`)); expect(card).toContain(`<b>${p.queue} analyses</b>`); expect(card.includes('Front of the queue')).toBe(!!p.first); }
   });
   it('продукты разделены, предел тарифа держится, чужой продукт не выбрать', async () => {
     const add = (name: string) => hit('products', 'POST', b, { name }), r = await add('Второй'), pc = ck(r, 'upvertly_product'), two = `${b}; ${pc}`, id = pc.split('=')[1]; expect(await (await hit('runs', 'GET', two)).json()).toEqual([]); expect((await (await hit('project', 'GET', two)).json()).name).toBe('Второй');

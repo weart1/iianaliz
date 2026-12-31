@@ -45,7 +45,7 @@ export async function spend(product: string, run: string, pages: number) {
     await q('select 1 from accounts where id=$1 for update', [account]); const plan = await planOf(account, q);
     if ((await idsOf(account, q)).indexOf(product) >= plan.products) throw new UserError(`На тарифе ${plan.name} этот продукт доступен только для просмотра`);
     const [c] = await q<{ day: number; now: number }>("select (select count(*)::int from starts where account_id=$1 and at > now() - interval '1 day') as day, (select count(*)::int from runs where project_id in (select id from projects where account_id=$1) and state in ('queued','running')) as now", [account]), max = Number(process.env.RUNS_PER_DAY) || 50;
-    if (c.now >= 3) throw new UserError('Дождитесь конца начатых анализов: одновременно можно три'); if (c.day >= max) throw new UserError(`За сутки можно сделать ${max} анализов. Попробуйте завтра`);
+    if (c.now >= plan.queue) throw new UserError(`Дождитесь конца начатых анализов: на тарифе ${plan.name} сразу можно поставить в очередь ${plan.queue}`); if (c.day >= max) throw new UserError(`За сутки можно сделать ${max} анализов. Попробуйте завтра`);
     const left = Math.max(0, plan.pages - await usedPages(account, plan.once, q)); if (pages > left) throw new UserError(`Нужно страниц: ${pages}, а на тарифе ${plan.name} осталось ${left}.${plan.once ? '' : ' Лимит обновится первого числа.'}`);
     await q('insert into starts(account_id,run_id,pages) values ($1,$2,$3)', [account, run, pages]);
   });

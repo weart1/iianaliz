@@ -72,12 +72,12 @@ export async function decide(id: string, finding: string, status: Status, reason
 /** После перезапуска сервера незаконченные разборы возвращаются в очередь. */
 export async function resume() { await sql("update runs set state='queued', stage='Ждёт очереди' where state='running'"); void work(); }
 
-/** Берёт разборы по одному: браузер тяжёлый, а порядок для человека важнее скорости. */
+/** Первыми идут анализы тарифа Plus, остальные по порядку. Берёт разборы по одному: браузер тяжёлый, а порядок для человека важнее скорости. */
 async function work() {
   if (g.__worker) return; g.__worker = true;
   try {
     for (;;) {
-      const [r] = await sql<Row>("update runs set state='running', stage='Готовим браузер' where id=(select id from runs where state='queued' order by created_at limit 1 for update skip locked) returning *");
+      const [r] = await sql<Row>("update runs set state='running', stage='Готовим браузер' where id=(select r.id from runs r join projects p on p.id=r.project_id left join accounts a on a.id=p.account_id where r.state='queued' order by coalesce(a.plan='plus',false) desc, r.created_at limit 1 for update of r skip locked) returning *");
       if (!r) break; const dir = path.join(SHOTS, r.id); let timer: NodeJS.Timeout | undefined;
       try {
         await rm(dir, { recursive: true, force: true });
