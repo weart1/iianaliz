@@ -3,7 +3,7 @@ import { decide, getRun, removeRun, retryRun } from '@/server/runs';
 import { ActionIn, fail, handle, json } from '@/server/http';
 
 type C = { params: Promise<{ id: string }> };
-const none = () => fail('Разбор не найден', 404);
+const none = () => fail('Analysis not found', 404);
 export const GET = (req: Request, c: C) => handle(async () => { const r = await getRun((await c.params).id, await holder(req, (await c.params).id)); return r ? json(r) : none(); });
 export const POST = (req: Request, c: C) => handle(async () => {
   const { id } = await c.params, p = await holder(req, id), b = ActionIn.parse(await req.json());

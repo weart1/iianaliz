@@ -19,12 +19,12 @@ export class UserError extends Error {}
 /** Приводит ввод к обычному адресу или объясняет, что не так. */
 export function parseUrl(raw: string): URL {
   let u: URL; const s = raw.trim();
-  try { u = new URL(/^[a-z][a-z\d+.-]*:/i.test(s) && !/^[^/]+:\d+(\/|$)/.test(s) ? s : `https://${s}`); } catch { throw new UserError('Проверьте ссылку. Пример: https://example.com/page'); }
-  if (!['http:', 'https:'].includes(u.protocol)) throw new UserError('Нужна ссылка, которая начинается с https://');
-  if (u.username || u.password) throw new UserError('Уберите из ссылки логин и пароль');
-  if (u.port) throw new UserError('Ссылка с номером порта не поддерживается');
+  try { u = new URL(/^[a-z][a-z\d+.-]*:/i.test(s) && !/^[^/]+:\d+(\/|$)/.test(s) ? s : `https://${s}`); } catch { throw new UserError('Check the link. Example: https://example.com/page'); }
+  if (!['http:', 'https:'].includes(u.protocol)) throw new UserError('The link must start with https://');
+  if (u.username || u.password) throw new UserError('Remove the username and password from the link');
+  if (u.port) throw new UserError('Links with a port number are not supported');
   const host = u.hostname.replace(/^\[|\]$/g, '');
-  if (isIP(host) ? !openIp(host) : !host.includes('.') || /(^|\.)(localhost|local|internal|lan|home|corp)$/i.test(host)) { if (host !== DEMO_HOST) throw new UserError('Эта страница недоступна из интернета'); }
+  if (isIP(host) ? !openIp(host) : !host.includes('.') || /(^|\.)(localhost|local|internal|lan|home|corp)$/i.test(host)) { if (host !== DEMO_HOST) throw new UserError('This page is not available from the internet'); }
   return u;
 }
 

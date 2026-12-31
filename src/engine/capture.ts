@@ -46,8 +46,8 @@ export class Live {
 
   async open(url: string) {
     let res; try { res = await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 }); }
-    catch (e) { throw new UserError(`Страница не открылась: ${url}. Проверьте ссылку и что сайт работает`, { cause: e }); }
-    if (res && res.status() >= 400) throw new UserError(`Сайт ответил ошибкой ${res.status()}: ${url}`);
+    catch (e) { throw new UserError(`The page did not open: ${url}. Check the link and that the site is up`, { cause: e }); }
+    if (res && res.status() >= 400) throw new UserError(`The site returned error ${res.status()}: ${url}`);
     await this.page.waitForLoadState('load', { timeout: 12_000 }).catch(() => {});
     await this.page.evaluate(`(async()=>{for(let y=0;y<Math.min(document.documentElement.scrollHeight,${MAX_H});y+=600){scrollTo(0,y);await new Promise(r=>setTimeout(r,60))}scrollTo(0,0)})()`);
     await this.page.waitForLoadState('networkidle', { timeout: 3_000 }).catch(() => {});

@@ -10,10 +10,10 @@ export const depthOf = (p: PageStat | null | undefined) => p && p.visitors >= EN
 
 /** Что цифры значат для разбора. below: сколько советов стоит ниже места, до которого обычно докручивают. */
 export function trafficLines(p: PageStat, device: Device, below: number): string[] {
-  if (p.visitors < ENOUGH) return ['Посетителей пока мало, поэтому выводов по этим цифрам не делаем.'];
+  if (p.visitors < ENOUGH) return ['Too few visitors so far, so we draw no conclusions from these numbers.'];
   const out: string[] = [], other: Device = device === 'phone' ? 'desktop' : 'phone', s = share(p, other), d = depthOf(p);
-  if (s !== null && s >= .6) out.push(`${num(s * 100)}% посетителей заходят ${other === 'phone' ? 'с телефона, а разобран вид на компьютере' : 'с компьютера, а разобран вид на телефоне'}. Запустите анализ и для них.`);
-  if (d !== null && d < .85) out.push(`Обычно докручивают до ${num(d * 100)}% страницы. Самое важное держите выше.${below ? ` Советов ниже этого места: ${below}.` : ''}`);
+  if (s !== null && s >= .6) out.push(`${num(s * 100)}% of visitors come ${other === 'phone' ? 'from a phone, but this analysis covers the desktop view' : 'from a desktop, but this analysis covers the phone view'}. Run one for them too.`);
+  if (d !== null && d < .85) out.push(`People usually scroll to ${num(d * 100)}% of the page. Keep what matters above that.${below ? ` Suggestions below that point: ${below}.` : ''}`);
   return out;
 }
 /** Если человек не вписал ни одного числа, берём все из аналитики. Свои и чужие числа не смешиваем. */

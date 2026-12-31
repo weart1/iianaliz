@@ -23,13 +23,13 @@ describe('аналитика', () => {
     const t = await a.trafficFor('main', ["https://firm.example/buy?x=1", '', "https://firm.example/it's"], 'phone'); expect(t).toEqual({ service: 'posthog', pages: [{ visitors: 100, phone: 70, desktop: 30, depth: .4, seconds: 25 }, null, null] });
     const sent = hits.at(-1)!.body.query!.query; expect(sent).toContain("'/it\\'s'"); expect(sent).toContain("= 'Mobile'");
   });
-  it('сбой аналитики не ломает анализ и виден на странице', async () => { answer = () => new Response('no', { status: 401 }); expect((await a.trafficFor('main', ['https://firm.example/'], 'phone'))!.error).toContain('проверьте ключ'); expect((await a.connection('main'))!.error).toContain('PostHog не пустил'); });
+  it('сбой аналитики не ломает анализ и виден на странице', async () => { answer = () => new Response('no', { status: 401 }); expect((await a.trafficFor('main', ['https://firm.example/'], 'phone'))!.error).toContain('check the key'); expect((await a.connection('main'))!.error).toContain('PostHog denied access'); });
   it('нерабочее подключение не сохраняется и не затирает прежнее', async () => { await expect(a.connect('main', 'plausible', { site: 'x.example' }, 'ключ-ключ-ключ')).rejects.toThrow('Plausible'); expect((await a.connection('main'))!.service).toBe('posthog'); });
   it('Google: подписывает запрос и не слушает адрес из файла', async () => {
     hits = []; answer = h => h.url.includes('oauth2') ? { access_token: 'T' } : { rows: (h.body as unknown as { dimensions: object[] }).dimensions.length === 3 ? [{ dimensionValues: [{ value: 'firm.example' }, { value: '/' }, { value: 'mobile' }], metricValues: [{ value: '80' }] }] : [{ dimensionValues: [{ value: 'firm.example' }, { value: '/' }], metricValues: [{ value: '100' }, { value: '2500' }] }] };
     await a.connect('main', 'ga4', { property: '9' }, json); expect(hits.map(h => new URL(h.url).hostname)).toEqual(['oauth2.googleapis.com', 'analyticsdata.googleapis.com', 'analyticsdata.googleapis.com']);
     const jwt = new URLSearchParams(hits[0].body).get('assertion')!.split('.'); expect(createVerify('RSA-SHA256').update(`${jwt[0]}.${jwt[1]}`).verify(publicKey, jwt[2], 'base64url')).toBe(true);
-    expect((await a.trafficFor('main', ['https://www.firm.example'], 'phone'))!.pages[0]).toEqual({ visitors: 100, phone: 80, desktop: 0, depth: null, seconds: 25 }); await expect(a.connect('main', 'ga4', { property: '9' }, '{"a":1}')).rejects.toThrow('сервисного аккаунта');
+    expect((await a.trafficFor('main', ['https://www.firm.example'], 'phone'))!.pages[0]).toEqual({ visitors: 100, phone: 80, desktop: 0, depth: null, seconds: 25 }); await expect(a.connect('main', 'ga4', { property: '9' }, '{"a":1}')).rejects.toThrow('service account');
   });
   it('Plausible: чужому сайту цифры не достаются', async () => {
     answer = h => ({ results: (h.body as unknown as { dimensions: string[] }).dimensions.length === 2 ? [{ dimensions: ['/', 'Laptop'], metrics: [30] }, { dimensions: ['/', 'Mobile'], metrics: [70] }] : [{ dimensions: ['/'], metrics: [100, 55, 12] }] });
@@ -38,6 +38,6 @@ describe('аналитика', () => {
   it('числа воронки не смешиваются, выводы только при достаточных данных', () => {
     const p = { visitors: 100, phone: 80, desktop: 20, depth: .4, seconds: 5 }, t = { service: 'posthog' as const, pages: [p, null] };
     expect(fill([{ visits: null }, { visits: null }], t)).toEqual([{ visits: 100 }, { visits: null }]); expect(fill([{ visits: 5 }, { visits: null }], t)[1].visits).toBeNull();
-    expect(trafficLines(p, 'desktop', 2).join(' ')).toMatch(/80% посетителей заходят с телефона.*до 40%.*места: 2/); expect(trafficLines({ ...p, visitors: 9 }, 'desktop', 2)).toHaveLength(1);
+    expect(trafficLines(p, 'desktop', 2).join(' ')).toMatch(/80% of visitors come from a phone.*to 40%.*point: 2/); expect(trafficLines({ ...p, visitors: 9 }, 'desktop', 2)).toHaveLength(1);
   });
 });

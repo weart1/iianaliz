@@ -40,7 +40,7 @@ async function queue(me: Me) {
     const marks = by.get(`${r.id} ${t.key}`) ?? [], v = tr.verdictOf(marks, solo), mine = marks.filter(m => m.member_id === me.id).at(-1); if (v.state === 'done') continue;
     if (mine && !solo) continue; if (mine && Date.now() - +new Date(mine.at) < NEED.gapHours * 3_600_000) { later++; continue; }
     const d = t.finding && said.get(`${r.id} ${t.finding.id}`), few = (land.get(r.country) ?? 0) < 10, rare = (perRule.get(t.rule) ?? 0) < 5;
-    const [rank, why] = v.state === 'dispute' ? [0, 'Мнения разошлись, нужен ещё один взгляд'] : d?.status === 'dismissed' && d.reason === 'Ошибка анализа' ? [1, 'Клиент отметил ошибку'] : v.state === 'second' ? [2, mine ? 'Оцените ещё раз, не вспоминая прошлый ответ' : 'Нужно второе мнение'] : d?.status === 'dismissed' ? [3, 'Клиент отклонил совет'] : few && r.country ? [4, `Мало примеров: ${r.country}`] : rare ? [5, 'Мало оценок по этой проверке'] : [6, 'По порядку'];
+    const [rank, why] = v.state === 'dispute' ? [0, 'Мнения разошлись, нужен ещё один взгляд'] : d?.status === 'dismissed' && ['The analysis is wrong', 'Ошибка анализа'].includes(d.reason ?? '') ? [1, 'Клиент отметил ошибку'] : v.state === 'second' ? [2, mine ? 'Оцените ещё раз, не вспоминая прошлый ответ' : 'Нужно второе мнение'] : d?.status === 'dismissed' ? [3, 'Клиент отклонил совет'] : few && r.country ? [4, `Мало примеров: ${r.country}`] : rare ? [5, 'Мало оценок по этой проверке'] : [6, 'По порядку'];
     items.push({ run: r.id, key: t.key, rule: t.rule, name: t.name, state: t.state, where: [tr.siteOf(r.steps[t.screen ?? 0]?.url || r.steps.find(s => s.url)!.url), r.country].filter(Boolean).join(', '), why: String(why), rank: Number(rank) });
   }
   items.sort((a, b) => a.rank - b.rank);

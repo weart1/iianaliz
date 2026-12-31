@@ -16,7 +16,7 @@ async function seal(text: string, project: string) { const iv = randomBytes(12),
 async function unseal(text: string, project: string) {
   const b = Buffer.from(text, 'base64');
   try { const d = createDecipheriv('aes-256-gcm', await key(), b.subarray(0, 12)).setAAD(Buffer.from(project)).setAuthTag(b.subarray(12, 28)); return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8'); }
-  catch { throw new UserError('Ключ больше не читается. Подключите сервис заново'); }
+  catch { throw new UserError('We can no longer read the key. Please connect the service again'); }
 }
 
 // ---------- Общее ----------
@@ -34,10 +34,10 @@ const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString
 async function ask<T>(name: string, url: string, headers: Record<string, string>, body: unknown): Promise<T> {
   const form = body instanceof URLSearchParams;
   const r = await fetch(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000), headers: { ...headers, 'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json' }, body: form ? body : JSON.stringify(body) }).catch(() => null);
-  if (!r) throw new UserError(`${name} не отвечает. Попробуйте позже`);
+  if (!r) throw new UserError(`${name} is not responding. Please try later`);
   if (r.ok) return await r.json() as T;
   console.error(`${name}: ${r.status} ${(await r.text().catch(() => '')).slice(0, 300)}`);
-  throw new UserError(r.status === 401 || r.status === 403 ? `${name} не пустил: проверьте ключ и права на чтение` : r.status === 404 ? `${name} не нашёл проект: проверьте его номер` : r.status === 429 ? `${name} просит подождать: слишком много запросов` : `${name} не принял запрос. Проверьте настройки`);
+  throw new UserError(r.status === 401 || r.status === 403 ? `${name} denied access: check the key and its read permission` : r.status === 404 ? `${name} could not find the project: check its ID` : r.status === 429 ? `${name} asks us to wait: too many requests` : `${name} rejected the request. Check the settings`);
 }
 /** Складывает варианты одного адреса: с www и без, со слэшем в конце и без. */
 function merge(rows: PageRow[]): PageRow[] {
@@ -67,12 +67,12 @@ async function posthog(c: Conn, want: Want, device: Device): Promise<PageRow[]> 
 const TOKEN = 'https://oauth2.googleapis.com/token';
 export function serviceKey(raw: string): { client_email: string; private_key: string } {
   try { const k = JSON.parse(raw); if (typeof k.client_email === 'string' && typeof k.private_key === 'string') return k; } catch {}
-  throw new UserError('Это не ключ сервисного аккаунта. Вставьте весь текст скачанного файла JSON');
+  throw new UserError('This is not a service account key. Paste the full text of the downloaded JSON file');
 }
 async function ga4(c: Conn, want: Want): Promise<PageRow[]> {
   const k = serviceKey(c.secret), now = Math.floor(Date.now() / 1000), b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
   const head = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64({ iss: k.client_email, scope: 'https://www.googleapis.com/auth/analytics.readonly', aud: TOKEN, iat: now, exp: now + 3600 })}`;
-  let sign: string; try { sign = createSign('RSA-SHA256').update(head).sign(k.private_key, 'base64url'); } catch { throw new UserError('Ключ Google повреждён. Скачайте файл JSON ещё раз'); }
+  let sign: string; try { sign = createSign('RSA-SHA256').update(head).sign(k.private_key, 'base64url'); } catch { throw new UserError('The Google key is damaged. Download the JSON file again'); }
   const { access_token } = await ask<{ access_token: string }>('Google', TOKEN, {}, new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${head}.${sign}` }));
   const list = (fieldName: string, values: string[]) => ({ filter: { fieldName, inListFilter: { values } } });
   type R = { rows?: { dimensionValues: { value: string }[]; metricValues: { value: string }[] }[] };
@@ -95,7 +95,7 @@ async function plausible(c: Conn, want: Want): Promise<PageRow[]> {
 const READ = { posthog, ga4, plausible };
 const rows = async (c: Conn, want: Want, device: Device = 'phone') => {
   try { return merge(await READ[c.service](c, want, device)); }
-  catch (e) { if (e instanceof UserError) throw e; console.error(`${SERVICES[c.service]}: непонятный ответ`, e); throw new UserError(`${SERVICES[c.service]} прислал непонятный ответ`); }
+  catch (e) { if (e instanceof UserError) throw e; console.error(`${SERVICES[c.service]}: непонятный ответ`, e); throw new UserError(`${SERVICES[c.service]} sent an unexpected reply`); }
 };
 
 // ---------- Подключение ----------
@@ -122,7 +122,7 @@ export async function trafficFor(p: string, urls: string[], device: Device): Pro
     const found = await rows(await open(c, p), want, device); await sql('update connections set error=null, ok_at=now() where project_id=$1', [p]);
     return { service: c.service, pages: at.map(u => { const own = u && found.find(r => (c.service === 'plausible' ? site(u.hostname) === r.site || site(u.hostname).endsWith(`.${r.site}`) : r.site === site(u.hostname)) && r.page === page(u.pathname)); return own ? { visitors: own.visitors, phone: own.phone, desktop: own.desktop, depth: own.depth, seconds: own.seconds } : null; }) };
   } catch (e) {
-    const error = e instanceof UserError ? e.message : 'Не получилось прочитать аналитику'; if (!(e instanceof UserError)) console.error(e);
+    const error = e instanceof UserError ? e.message : 'We could not read the analytics'; if (!(e instanceof UserError)) console.error(e);
     await sql('update connections set error=$2 where project_id=$1', [p, error]); return { service: c.service, pages: blank, error };
   }
 }

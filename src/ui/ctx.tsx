@@ -29,7 +29,7 @@ export const Provider = C.Provider;
 /** Выполняет действие, показывает ошибку и не даёт нажать кнопку дважды. */
 export function useAct() {
   const { say } = useApp(), [busy, set] = useState('');
-  const run = async (name: string, fn: () => Promise<unknown>, done?: string) => { if (busy) return false; set(name); try { await fn(); if (done) say(done); return true; } catch (e) { say(e instanceof Error ? e.message : 'Не получилось'); return false; } finally { set(''); } };
+  const run = async (name: string, fn: () => Promise<unknown>, done?: string) => { if (busy) return false; set(name); try { await fn(); if (done) say(done); return true; } catch (e) { say(e instanceof Error ? e.message : 'Something went wrong'); return false; } finally { set(''); } };
   return { busy, run };
 }
 
@@ -46,15 +46,15 @@ export function useData<T>(load: () => Promise<T>, key: string, every?: (d: T) =
     let on = true, t: ReturnType<typeof setTimeout>;
     const step = async () => {
       try { const data = await fn.current(); if (!on) return; set({ data }); const ms = ev.current?.(data); if (ms) t = setTimeout(step, ms); }
-      catch (e) { if (on) set(s => ({ ...s, error: e instanceof Error ? e.message : 'Не удалось загрузить' })); }
+      catch (e) { if (on) set(s => ({ ...s, error: e instanceof Error ? e.message : 'Could not load the data' })); }
     };
     void step(); return () => { on = false; clearTimeout(t); };
   }, [key, tick]);
   return { ...state, reload: useCallback(() => bump(n => n + 1), []), set: useCallback((f: (d: T) => T) => set(s => s.data ? { ...s, data: f(s.data) } : s), []) };
 }
 
-export const KIND: Record<Kind, string> = { landing: 'Лендинг', quiz: 'Квиз', funnel: 'Воронка' };
-export const LEVEL = { high: 'Сильное влияние', medium: 'Среднее влияние', low: 'Слабое влияние' } as const;
-export const CERT = { fact: ['Факт', 'Измерено на странице'], inference: ['Вывод', 'Следует из измерений'], hypothesis: ['Гипотеза', 'Проверьте тестом: у разных сайтов бывает по-разному'] } as const;
-export const when = (iso: string) => new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
-export const adviceWord = (n: number) => { const a = n % 100, b = n % 10; return `${n} ${a > 10 && a < 20 ? 'советов' : b === 1 ? 'совет' : b > 1 && b < 5 ? 'совета' : 'советов'}`; };
+export const KIND: Record<Kind, string> = { landing: 'Landing page', quiz: 'Quiz', funnel: 'Funnel' };
+export const LEVEL = { high: 'High impact', medium: 'Medium impact', low: 'Low impact' } as const;
+export const CERT = { fact: ['Fact', 'Measured on the page'], inference: ['Inference', 'Follows from measurements'], hypothesis: ['Hypothesis', 'Run a test: sites differ'] } as const;
+export const when = (iso: string) => new Date(iso).toLocaleString('en-US', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+export const adviceWord = (n: number) => `${n} ${n === 1 ? 'suggestion' : 'suggestions'}`;

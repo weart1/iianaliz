@@ -1,8 +1,8 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { ROLES, can, type Perm, type Role, type Views } from '../admin/shared';
-import { num, plural } from '../engine/words';
-import { KIND, Link, useAct, useApp, useData, when } from './ctx';
-import { Clients } from './cabinet';
+import { PLANS, type PlanId } from '../engine/plans';
+import { Link, useAct, useApp, useData } from './ctx';
+import { KIND, num, plural, when } from './ru';
 import { Icon, type IconName } from './icons';
 import { Examples, Facts, Review, Task, Training, VersionPage, Versions } from './train';
 
@@ -128,4 +128,9 @@ function Team() {
       <td><span className="muted">{!m.active ? 'Доступ закрыт' : m.temporary ? 'Временный пароль' : m.totp ? 'Пароль и код' : 'Только пароль'}</span></td>
       <td>{!m.self && <span className="acts"><button className="btn" disabled={!!busy} onClick={() => { if (confirm(`Сбросить пароль: ${m.name}? Прежний перестанет работать сразу.`)) void run(`p${m.id}`, async () => { const r = await api.admin.post<{ password: string }>('member-reset', { id: m.id }); setPass({ name: m.name, password: r.password }); q.reload(); }); }}>Сбросить пароль</button><button className="btn" disabled={!!busy} onClick={() => set(m.id, m.role, !m.active)}>{m.active ? 'Закрыть доступ' : 'Открыть доступ'}</button></span>}</td></tr>)}</tbody></table></div>
     {q.data.filter(m => m.active && can(m.role, 'review')).length < 2 && <p className="notice"><Icon n="bulb" />Добавьте второго эксперта: примеры, в которых сошлись двое, надёжнее. Пока вы один, каждый совет придётся подтвердить ещё раз через сутки.</p>}</div>;
+}
+
+function Clients() {
+  const { api } = useApp(), q = useData(() => api.admin.get('clients'), 'clients'), { busy, run } = useAct();
+  return <div className="wrap wide"><h1 className="page-title">Клиенты</h1>{q.error && <p className="err">{q.error}</p>}{q.data && (!q.data.length ? <p className="card pad muted">Пока никто не зарегистрировался.</p> : <div className="card tw"><table><thead><tr><th>Почта</th><th>Тариф</th><th className="r">Страниц</th><th className="r">Продуктов</th><th className="r">Анализов</th><th>Последний вход</th></tr></thead><tbody>{q.data.map(c => <tr key={c.id}><td>{c.email}</td><td><select aria-label={`Тариф клиента ${c.email}`} value={c.plan} disabled={!!busy} onChange={e => { const plan = e.target.value as PlanId; void run(`c${c.id}`, async () => { await api.admin.post('client-plan', { id: c.id, plan }); q.reload(); }, `Тариф изменён на ${PLANS[plan].name}`); }}>{Object.values(PLANS).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></td><td className="r">{c.used} из {PLANS[c.plan].pages}</td><td className="r">{c.products} из {PLANS[c.plan].products}</td><td className="r">{c.runs}</td><td className="muted nw">{when(c.lastAt)}</td></tr>)}</tbody></table></div>)}<p className="muted foot-note">Оплаты на сайте пока нет, поэтому тариф меняете вы.</p></div>;
 }

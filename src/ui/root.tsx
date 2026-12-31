@@ -5,8 +5,8 @@ import { App } from './app';
 import type { Api } from './ctx';
 
 async function call<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
-  let r: Response; try { r = await fetch(url, { method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); } catch { throw new Error('Сервер не отвечает. Проверьте, что он запущен'); }
-  const d = await r.json().catch(() => null); if (r.status === 401 && url.startsWith('/api/admin/')) dispatchEvent(new Event('admin-out')); else if (r.status === 401) location.assign('/login'); if (!r.ok) throw new Error(d?.error || 'Не получилось выполнить запрос'); return d as T;
+  let r: Response; try { r = await fetch(url, { method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); } catch { throw new Error('The server is not responding. Please try again in a minute'); }
+  const d = await r.json().catch(() => null); if (r.status === 401 && url.startsWith('/api/admin/')) dispatchEvent(new Event('admin-out')); else if (r.status === 401) location.assign('/login'); if (!r.ok) throw new Error(d?.error || 'The request did not work'); return d as T;
 }
 const api: Api = {
   runs: () => call('/api/runs'), run: id => call(`/api/runs/${id}`), create: b => call('/api/runs', 'POST', b),

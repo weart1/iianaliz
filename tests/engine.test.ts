@@ -35,3 +35,4 @@ it('берёт цвет у самого текста, а не у обёртки,
   expect(of('Тёмный').color).toBe('#111111'); expect(of('Тёмный').contrast).toBeGreaterThan(10); expect(of('Бледное').contrast).toBeLessThan(2); expect(of('Белый').contrast).toBeNull();
 });
 it('номера идут по порядку', () => { for (const r of Object.values(got)) expect(r.findings.map(f => f.n)).toEqual(r.findings.map((_, i) => i + 1)); });
+it('клиент видит советы только на английском', () => { for (const r of Object.values(got)) expect(JSON.stringify(r)).not.toMatch(/[а-яё]/i); });

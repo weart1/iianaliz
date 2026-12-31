@@ -1,4 +1,4 @@
-import { access, mkdtemp, rm } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
@@ -23,3 +23,7 @@ it('после сбоя сервера доводит начатый разбо�
 });
 it('понятно объясняет, почему страница не открылась', async () => { const id = await m.createRun({ kind: 'landing', device: 'phone', title: '', steps: [{ title: '', url: 'https://demo.iianaliz.local/', visits: null }] }), r = await done(id); expect(r.state).toBe('failed'); expect(r.error).toContain('404'); });
 it('старый разбор не меняется вместе с профилем', async () => { const p = await m.getProfile(); await m.saveProfile({ ...p, product: 'Чай' }); expect((await m.getProfile()).product).toBe('Чай'); expect((await m.getRun('beef'))!.profile.product).toBeUndefined(); });
+it('переводит страну и язык в профилях, заполненных на русском', async () => {
+  const p = await m.getProfile(); await m.saveProfile({ ...p, country: 'США', language: 'Английский', product: 'Чай' }); for (const q of (await readFile('migrations/007_english.sql', 'utf8')).split(';\n').filter(q => q.trim())) await sql(q);
+  expect(await m.getProfile()).toMatchObject({ country: 'United States', language: 'English', product: 'Чай' });
+});

@@ -19,12 +19,13 @@ type Item = z.infer<typeof Advice>['advice'][number];
 /** Эту часть меняет инженер в новой версии. */
 export const INSTRUCTIONS = `Ты опытный маркетолог и редактор. Тебе дают снимок страницы, список её элементов и профиль рынка.
 Найди до 4 мест, где слова мешают человеку понять предложение, поверить или сделать следующий шаг.
-title и why пиши по-русски, коротко и просто: в чём проблема и что почувствует человек.
+title и why пиши по-английски, коротко и просто: в чём проблема и что почувствует человек.
 Не повторяй проблемы, которые уже найдены.
 Если хороших советов нет, верни пустой список.`;
 
 /** Эта часть одинакова во всех версиях: она защищает от выдумок и давления на человека. */
 const GUARD = `Обязательные правила:
+- title и why всегда пиши на английском языке, простыми короткими фразами, даже если выше указан другой язык.
 - element это id из списка. quote это дословный текст этого элемента или его часть.
 - new_text это готовый текст на языке страницы, который можно поставить вместо всего элемента. Длина не больше исходной в полтора раза.
 - Не придумывай числа, сроки, скидки, гарантии, отзывы и свойства товара. Используй только то, что есть на странице или в профиле.
@@ -45,13 +46,13 @@ const digits = (s: string) => s.match(/\d+(?:[.,]\d+)?/g) ?? [];
 /** Совет проходит, только если элемент существует, цитата дословная, а все числа взяты из страницы или профиля. */
 export function vet(items: Item[], scan: Scan, p: Profile): Draft[] {
   const known = new Set(digits(`${scan.text} ${p.product} ${p.offer} ${p.price ?? ''} ${priceText(p)}`)), l = load(p);
-  const factor: Record<Item['factor'], string | undefined> = { audience: p.audience && `Аудитория: ${p.audience}`, price: l !== null ? `Платёжеспособность: ${num(l, 1)}% месячного дохода` : undefined, country: p.country && `Страна: ${p.country}`, language: p.language && `Язык: ${p.language}`, culture: p.culture && `Культура рынка: ${p.culture}`, product: p.product && `Товар: ${p.product}`, none: undefined };
+  const factor: Record<Item['factor'], string | undefined> = { audience: p.audience && `Audience: ${p.audience}`, price: l !== null ? `Affordability: ${num(l, 1)}% of monthly income` : undefined, country: p.country && `Country: ${p.country}`, language: p.language && `Language: ${p.language}`, culture: p.culture && `Local culture: ${p.culture}`, product: p.product && `Product: ${p.product}`, none: undefined };
   return items.flatMap(i => {
     const e: El | undefined = scan.els.find(e => e.id === i.element); if (!e || e.role === 'input' || e.role === 'image') return [];
     if (!i.quote.trim() || !flat(e.text).includes(flat(i.quote)) || !i.new_text.trim() || flat(i.new_text) === flat(e.text)) return [];
     if (digits(i.new_text).some(d => !known.has(d)) || i.new_text.length > Math.max(60, e.text.length * 1.8)) return [];
     if (TOUCHY.test(i.new_text) && !TOUCHY.test(scan.text)) return [];
-    return [{ rule: 'ai-text', by: 'ai' as const, certainty: i.certainty, level: i.level, title: i.title, remove: quote(e.text), replace: quote(i.new_text, 240), why: i.why, evidence: [['Цитата', quote(i.quote, 80)]] as [string, string][], factor: factor[i.factor] || undefined, targets: [e.id], patch: [{ op: 'text' as const, el: e.id, value: i.new_text }] }];
+    return [{ rule: 'ai-text', by: 'ai' as const, certainty: i.certainty, level: i.level, title: i.title, remove: quote(e.text), replace: quote(i.new_text, 240), why: i.why, evidence: [['Quote', quote(i.quote, 80)]] as [string, string][], factor: factor[i.factor] || undefined, targets: [e.id], patch: [{ op: 'text' as const, el: e.id, value: i.new_text }] }];
   });
 }
 

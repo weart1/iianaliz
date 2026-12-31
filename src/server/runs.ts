@@ -45,10 +45,10 @@ export async function getRun(id: string, p = PROJECT): Promise<Run | null> {
 
 export async function createRun(input: RunInput, demo = false, p = PROJECT) {
   for (const s of input.steps) if (s.url) s.url = parseUrl(s.url).href;
-  if (!input.steps.some(s => s.url)) throw new UserError('Добавьте хотя бы одну ссылку');
+  if (!input.steps.some(s => s.url)) throw new UserError('Add at least one link');
   const id = randomBytes(8).toString('hex'), own = await getProfile(p); await spend(p, id, cost(input.steps, demo));
   const title = input.title.trim() || new URL(input.steps.find(s => s.url)!.url).hostname.replace(/^www\./, '');
-  await sql('insert into runs(id,project_id,kind,device,title,steps,profile,demo,stage) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [id, p, input.kind, input.device, title, JSON.stringify(input.steps), JSON.stringify({ ...(demo ? DEMO_PROFILE : own), about: input.about?.trim() || undefined }), demo, 'Ждёт очереди']);
+  await sql('insert into runs(id,project_id,kind,device,title,steps,profile,demo,stage) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [id, p, input.kind, input.device, title, JSON.stringify(input.steps), JSON.stringify({ ...(demo ? DEMO_PROFILE : own), about: input.about?.trim() || undefined }), demo, 'Waiting in the queue']);
   void work(); return id;
 }
 export const createDemo = (k: Kind, p = PROJECT) => createRun(structuredClone(DEMOS[k]), true, p);
@@ -58,7 +58,7 @@ export async function retryRun(id: string, p = PROJECT): Promise<string | null> 
   const old = await getRun(id, p); if (!old || (old.state !== 'done' && old.state !== 'failed')) return null;
   if ((await sql('select 1 from reviews where run_id=$1 limit 1', [id])).length) return createRun({ kind: old.kind, device: old.device, title: old.title, steps: old.steps, about: old.profile.about }, old.demo, p);
   await spend(p, id, cost(old.steps, old.demo));
-  const r = await sql("update runs set state='queued', stage='Ждёт очереди', error=null, result=null, finished_at=null, created_at=now() where id=$1 and state in ('done','failed') returning id", [id]);
+  const r = await sql("update runs set state='queued', stage='Waiting in the queue', error=null, result=null, finished_at=null, created_at=now() where id=$1 and state in ('done','failed') returning id", [id]);
   if (r.length) { await sql('delete from decisions where run_id=$1', [id]); await sql('delete from scans where run_id=$1', [id]); void work(); } return r.length ? id : null;
 }
 export async function removeRun(id: string, p = PROJECT) {
@@ -70,19 +70,19 @@ export async function decide(id: string, finding: string, status: Status, reason
 }
 
 /** После перезапуска сервера незаконченные разборы возвращаются в очередь. */
-export async function resume() { await sql("update runs set state='queued', stage='Ждёт очереди' where state='running'"); void work(); }
+export async function resume() { await sql("update runs set state='queued', stage='Waiting in the queue' where state='running'"); void work(); }
 
 /** Первыми идут анализы тарифа Elite, остальные по порядку. Берёт разборы по одному: браузер тяжёлый, а порядок для человека важнее скорости. */
 async function work() {
   if (g.__worker) return; g.__worker = true;
   try {
     for (;;) {
-      const [r] = await sql<Row>("update runs set state='running', stage='Готовим браузер' where id=(select r.id from runs r join projects p on p.id=r.project_id left join accounts a on a.id=p.account_id where r.state='queued' order by coalesce(a.plan='elite',false) desc, r.created_at limit 1 for update of r skip locked) returning *");
+      const [r] = await sql<Row>("update runs set state='running', stage='Getting the browser ready' where id=(select r.id from runs r join projects p on p.id=r.project_id left join accounts a on a.id=p.account_id where r.state='queued' order by coalesce(a.plan='elite',false) desc, r.created_at limit 1 for update of r skip locked) returning *");
       if (!r) break; const dir = path.join(SHOTS, r.id); let timer: NodeJS.Timeout | undefined;
       try {
         await rm(dir, { recursive: true, force: true });
         const brain = await liveBrain(); await sql('update runs set version=$2 where id=$1', [r.id, brain.version]);
-        const stop = new AbortController(), late = new Promise<never>((_, no) => { timer = setTimeout(() => { stop.abort(); no(new UserError('Страница слишком долго отвечает. Попробуйте ещё раз или уменьшите число шагов')); }, LIMIT_MS); });
+        const stop = new AbortController(), late = new Promise<never>((_, no) => { timer = setTimeout(() => { stop.abort(); no(new UserError('The page takes too long to respond. Try again or use fewer steps')); }, LIMIT_MS); });
         const traffic = r.demo ? null : await trafficFor(r.project_id, r.steps.map(s => s.url), r.device);
         const result = await Promise.race([analyze({ kind: r.kind, device: r.device, title: r.title, steps: r.kind === 'funnel' ? fill(r.steps, traffic) : r.steps }, r.profile, { dir, traffic, signal: stop.signal, brain, onSnap: s => stop.signal.aborted ? undefined : saveSnap(r.id, s), onStage: s => sql("update runs set stage=$2 where id=$1 and state='running'", [r.id, s]) }), late]);
         await sql("update runs set state='done', stage='', result=$2, finished_at=now() where id=$1", [r.id, JSON.stringify(result)]);
@@ -90,7 +90,7 @@ async function work() {
         await shadow(r.id).catch(e => console.error('Пробная версия не посчиталась:', e));
       } catch (e) {
         if (!(e instanceof UserError)) console.error('Разбор не удался:', e);
-        await sql("update runs set state='failed', stage='', error=$2, finished_at=now() where id=$1", [r.id, e instanceof UserError ? e.message : 'Внутренняя ошибка. Подробности в журнале сервера, запустите разбор ещё раз']); await refund(r.id);
+        await sql("update runs set state='failed', stage='', error=$2, finished_at=now() where id=$1", [r.id, e instanceof UserError ? e.message : 'Something went wrong on our side. Please run the analysis again']); await refund(r.id);
       } finally { clearTimeout(timer); }
       if (!(await sql('select 1 from runs where id=$1', [r.id])).length) await rm(dir, { recursive: true, force: true });
     }

@@ -13,7 +13,7 @@ import { PROJECT, SHOTS, seen } from './training';
 export const SESSION = 'upvertly_session', OAUTH = 'upvertly_oauth', PRODUCT = 'upvertly_product', DAYS = 30;
 const LINK_MIN = 20;
 /** Нет входа в кабинет. */
-export class SignedOut extends Denied { constructor() { super('Войдите в кабинет', 401); this.name = 'SignedOut'; } }
+export class SignedOut extends Denied { constructor() { super('Please log in', 401); this.name = 'SignedOut'; } }
 /** На своём компьютере входа нет: кабинет один. На открытом адресе вход обязателен. */
 export const hosted = () => !!process.env.APP_HOST;
 const digest = (t: string) => createHash('sha256').update(t).digest('hex'), secret = () => randomBytes(32).toString('base64url');

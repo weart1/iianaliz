@@ -12,11 +12,11 @@ const page = async (file: string) => new NextResponse(await readFile(path.join(p
 
 export async function proxy(req: NextRequest) {
   const host = req.headers.get('host') ?? '';
-  if (!HOSTS.has(host.replace(/:\d+$/, ''))) return no('Этот адрес не разрешён. Добавьте его в APP_HOST');
+  if (!HOSTS.has(host.replace(/:\d+$/, ''))) return no('This address is not allowed. Add it to APP_HOST');
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
     const o = req.headers.get('origin'); let same = false; try { same = !!o && new URL(o).host === host; } catch {}
-    if (!same) return no('Запрос пришёл с другого сайта');
-    if (req.method !== 'DELETE' && !req.headers.get('content-type')?.startsWith('application/json')) return no('Нужен JSON');
+    if (!same) return no('The request came from another site');
+    if (req.method !== 'DELETE' && !req.headers.get('content-type')?.startsWith('application/json')) return no('JSON is required');
   }
   const p = req.nextUrl.pathname; if (p === '/login') return page('login.html');
   // На открытом адресе без входа видны только главная и вход. Настоящая проверка сеанса идёт в каждом запросе к данным.

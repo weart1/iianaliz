@@ -11,9 +11,9 @@ import { Admin, ADMIN_NAV, type Nav } from './admin';
 import { ROLES, can, type Views } from '../admin/shared';
 
 const NAV: Nav[] = [
-  ['/', 'Главная', 'home'],
-  ['/runs', 'Анализы', 'inbox', [['/runs/landing', 'Лендинги'], ['/runs/quiz', 'Квизы'], ['/runs/funnel', 'Воронки']]],
-  ['/ideas', 'Рекомендации', 'bulb'], ['/briefs', 'Задания', 'file'], ['/market', 'Рынок и товар', 'globe'], ['/analytics', 'Аналитика', 'gauge'], ['/plan', 'Тариф', 'coins'], ['/privacy', 'Данные и согласия', 'shield']
+  ['/', 'Home', 'home'],
+  ['/runs', 'Analyses', 'inbox', [['/runs/landing', 'Landing pages'], ['/runs/quiz', 'Quizzes'], ['/runs/funnel', 'Funnels']]],
+  ['/ideas', 'Suggestions', 'bulb'], ['/briefs', 'Briefs', 'file'], ['/market', 'Market & product', 'globe'], ['/analytics', 'Analytics', 'gauge'], ['/plan', 'Plan', 'coins'], ['/privacy', 'Data & privacy', 'shield']
 ];
 const Mark = () => <svg className="mark" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#29a5db" /><path d="M8 19v-5M14 19V9M20 19v-7" stroke="#fff" strokeWidth="3.2" strokeLinecap="round" /></svg>;
 
@@ -21,26 +21,26 @@ function Side({ fold, close, who }: { fold: () => void; close: () => void; who: 
   const { path, api, seat, say } = useApp(), admin = path === '/admin' || path.startsWith('/admin/'), me = seat.me?.me, on = (p: string) => path === p ? { 'aria-current': 'page' as const } : {};
   const open = (to: string) => to === '/runs' ? /^\/(runs?|new)(\/|$)/.test(path) : /^\/admin\/(training|examples|versions?)/.test(path), ready = admin && me && !me.need;
   const nav = admin ? ready ? ADMIN_NAV.filter(n => !n[4] || can(me.role, n[4])) : [] : NAV;
-  return <aside className="side" aria-label="Меню">
-    <div className="brand"><Link to={admin ? '/admin' : '/'} aria-label="На главную"><Mark /></Link><button onClick={fold} aria-label="Свернуть или развернуть меню"><Icon n="panel" /></button></div>
+  return <aside className="side" aria-label="Menu">
+    <div className="brand"><Link to={admin ? '/admin' : '/'} aria-label="Home"><Mark /></Link><button onClick={fold} aria-label="Collapse or expand the menu"><Icon n="panel" /></button></div>
     {!admin && <Products />}
-    {admin ? <p className="zone"><Icon n="lock" /><span className="t">Админка</span></p> : <Link to="/new" className="search" onClick={close}><Icon n="plus" /><span className="t">Новый анализ</span></Link>}
-    <nav className="nav" aria-label="Разделы">{nav.map(([to, t, ic, sub]) => <div key={to}>
+    {admin ? <p className="zone"><Icon n="lock" /><span className="t">Админка</span></p> : <Link to="/new" className="search" onClick={close}><Icon n="plus" /><span className="t">New analysis</span></Link>}
+    <nav className="nav" aria-label="Sections">{nav.map(([to, t, ic, sub]) => <div key={to}>
       <Link to={to} onClick={close} title={t} {...on(to)}><Icon n={ic} /><span className="t">{t}</span></Link>
       {sub && open(to) && sub.map(([s, l]) => <Link key={s} to={s} className="sub" onClick={close} {...on(s)}><span className="t">{l}</span></Link>)}
     </div>)}</nav>
     <div className="foot">
       {admin && me && <Link to="/admin/account" className="foot-link" onClick={close} title="Мой вход" {...on('/admin/account')}><Icon n="user" /><span className="t">{me.name}, {ROLES[me.role][0].toLowerCase()}</span></Link>}
-      {!admin && who?.email && <button className="foot-link" title="Выйти" onClick={() => void api.signOut().then(() => location.assign('/'), e => say(e instanceof Error ? e.message : 'Не получилось выйти'))}><Icon n="user" /><span className="t">Выйти</span></button>}
-      {(admin || !who?.email) && <Link to={admin ? '/' : '/admin'} className="foot-link" onClick={close} title={admin ? 'В кабинет' : 'В админку'}><Icon n={admin ? 'store' : 'settings'} /><span className="t">{admin ? 'В кабинет' : 'Админка'}</span></Link>}
-      <p className="where t">{api.showcase ? 'Витрина, данные выдуманы' : who?.email ?? (who?.hosted ? 'Кабинет владельца' : 'Работает на вашем компьютере')}</p></div>
+      {!admin && who?.email && <button className="foot-link" title="Log out" onClick={() => void api.signOut().then(() => location.assign('/'), e => say(e instanceof Error ? e.message : 'Could not log out'))}><Icon n="user" /><span className="t">Log out</span></button>}
+      {(admin || !who?.email) && <Link to={admin ? '/' : '/admin'} className="foot-link" onClick={close} title={admin ? 'В кабинет' : 'Admin'}><Icon n={admin ? 'store' : 'settings'} /><span className="t">{admin ? 'В кабинет' : 'Admin'}</span></Link>}
+      <p className="where t">{api.showcase ? 'Demo, made-up data' : who?.email ?? (who?.hosted ? 'Owner account' : 'Running on your computer')}</p></div>
   </aside>;
 }
 
 function Route() {
   const { path } = useApp(), [a = '', b = ''] = path.split('/').filter(Boolean);
   if (!a) return <Home />;
-  if (a === 'new') return <div className="wrap narrow"><h1 className="page-title">Новый анализ</h1><NewRun key={b} kind={(['landing', 'quiz', 'funnel'].includes(b) ? b : 'landing') as Kind} /></div>;
+  if (a === 'new') return <div className="wrap narrow"><h1 className="page-title">New analysis</h1><NewRun key={b} kind={(['landing', 'quiz', 'funnel'].includes(b) ? b : 'landing') as Kind} /></div>;
   if (a === 'runs') return <Runs kind={b as Kind | ''} />;
   if (a === 'run' && b) return <Report key={b} id={b} />;
   if (a === 'ideas') return <Ideas />;
@@ -50,8 +50,8 @@ function Route() {
   if (a === 'analytics') return <Analytics />;
   if (a === 'plan') return <PlanPage />;
   if (a === 'privacy') return <Privacy />;
-  if (a === 'admin') return <Admin page={b} />;
-  return <div className="wrap"><h1 className="page-title">Такой страницы нет</h1><Link to="/" className="btn">На главную</Link></div>;
+  if (a === 'admin') return <div lang="ru"><Admin page={b} /></div>;
+  return <div className="wrap"><h1 className="page-title">This page does not exist</h1><Link to="/" className="btn">Home</Link></div>;
 }
 
 type Who = Awaited<ReturnType<Api['account']>>;
@@ -68,8 +68,8 @@ export function App({ api, path, go, href }: { api: Api; path: string; go: (to: 
   const ctx = useMemo(() => ({ api, path, go, href, say, seat: { me, error: lost, reload } }), [api, path, go, href, say, me, lost, reload]);
   return <Provider value={ctx}>
     <div className={`app${rail ? ' rail' : ''}${menu ? ' menu-open' : ''}`} onKeyDown={e => { if (e.key === 'Escape') setMenu(false); }}>
-      <div className="mobile"><button onClick={() => setMenu(true)} aria-label="Открыть меню" aria-expanded={menu}><Icon n="menu" /></button><span>Анализ страниц</span></div>
-      {menu && <button className="veil" aria-label="Закрыть меню" onClick={() => setMenu(false)} />}
+      <div className="mobile"><button onClick={() => setMenu(true)} aria-label="Open the menu" aria-expanded={menu}><Icon n="menu" /></button><span>Upvertly</span></div>
+      {menu && <button className="veil" aria-label="Close the menu" onClick={() => setMenu(false)} />}
       <Side fold={() => menu ? setMenu(false) : setRail(r => !r)} close={() => setMenu(false)} who={who} />
       <main className="main"><div className="scroll" ref={view} tabIndex={-1} id="view">{api.showcase && admin && <p className="demo-strip">Учебный пример: сайты, люди и оценки выдуманы</p>}<Route /></div></main>
     </div>

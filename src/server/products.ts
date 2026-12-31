@@ -4,6 +4,7 @@ import path from 'node:path';
 import { PLANS, type PlanId } from '../engine/plans';
 import type { Profile } from '../engine/types';
 import { UserError } from '../engine/safety';
+import { plural } from '../engine/words';
 import { sql, tx, type Sql } from './db';
 import { SHOTS, consent } from './training';
 
@@ -19,12 +20,12 @@ export const usedPages = async (account: number, once: boolean | undefined, q: S
 
 export async function cabinet(account: number | null, current: string): Promise<Cabinet> {
   const rows = await sql<Row>(`select id, profile from projects where account_id is not distinct from $1 ${ORDER}`, [account]), plan = account === null ? null : await planOf(account);
-  return { current, items: rows.map((r, i) => ({ id: r.id, name: r.profile.name || r.profile.product || (i ? `Продукт ${i + 1}` : 'Мой продукт'), country: r.profile.country ?? '', locked: !!plan && i >= plan.products })), plan: plan && { id: plan.id, used: await usedPages(account!, plan.once) } };
+  return { current, items: rows.map((r, i) => ({ id: r.id, name: r.profile.name || r.profile.product || (i ? `Product ${i + 1}` : 'My product'), country: r.profile.country ?? '', locked: !!plan && i >= plan.products })), plan: plan && { id: plan.id, used: await usedPages(account!, plan.once) } };
 }
 export async function addProduct(account: number | null, name: string) {
   const id = randomBytes(8).toString('hex'), [first] = await idsOf(account), agreed = first ? (await consent(first))?.allowed : false;
   await tx(async q => {
-    if (account !== null) { await q('select 1 from accounts where id=$1 for update', [account]); const plan = await planOf(account, q); if ((await idsOf(account, q)).length >= plan.products) throw new UserError(`На тарифе ${plan.name} можно вести продуктов: ${plan.products}. Больше даёт следующий тариф`); }
+    if (account !== null) { await q('select 1 from accounts where id=$1 for update', [account]); const plan = await planOf(account, q); if ((await idsOf(account, q)).length >= plan.products) throw new UserError(`The ${plan.name} plan includes ${plural(plan.products, 'product', 'products')}. A higher plan gives you more`); }
     await q('insert into projects(id,account_id,profile) values ($1,$2,$3)', [id, account, JSON.stringify({ name })]);
     // Согласие даётся на весь кабинет, поэтому новый продукт его наследует.
     if (agreed) await q('insert into consents(project_id,allowed) values ($1,true)', [id]);
@@ -32,8 +33,8 @@ export async function addProduct(account: number | null, name: string) {
   return id;
 }
 export async function removeProduct(account: number | null, id: string) {
-  if (id === 'main') throw new UserError('Основной продукт удалить нельзя');
-  const ids = await idsOf(account); if (!ids.includes(id)) throw new UserError('Продукт не найден'); if (ids.length < 2) throw new UserError('Это единственный продукт. Чтобы удалить всё, удалите кабинет');
+  if (id === 'main') throw new UserError('The main product can’t be deleted');
+  const ids = await idsOf(account); if (!ids.includes(id)) throw new UserError('Product not found'); if (ids.length < 2) throw new UserError('This is your only product. To delete everything, delete your account');
   const runs = await sql<{ id: string }>('select id from runs where project_id=$1', [id]); await sql('delete from projects where id=$1', [id]);
   for (const r of runs) await rm(path.join(SHOTS, r.id), { recursive: true, force: true });
 }
@@ -43,10 +44,10 @@ export async function spend(product: string, run: string, pages: number) {
   const [p] = await sql<{ account_id: number | null }>('select account_id from projects where id=$1', [product]), account = p?.account_id ?? null; if (account === null) return;
   await tx(async q => {
     await q('select 1 from accounts where id=$1 for update', [account]); const plan = await planOf(account, q);
-    if ((await idsOf(account, q)).indexOf(product) >= plan.products) throw new UserError(`На тарифе ${plan.name} этот продукт доступен только для просмотра`);
+    if ((await idsOf(account, q)).indexOf(product) >= plan.products) throw new UserError(`This product is view-only on the ${plan.name} plan`);
     const [c] = await q<{ day: number; now: number }>("select (select count(*)::int from starts where account_id=$1 and at > now() - interval '1 day') as day, (select count(*)::int from runs where project_id in (select id from projects where account_id=$1) and state in ('queued','running')) as now", [account]), max = Number(process.env.RUNS_PER_DAY) || 50;
-    if (c.now >= plan.queue) throw new UserError(`Дождитесь конца начатых анализов: на тарифе ${plan.name} сразу можно поставить в очередь ${plan.queue}`); if (c.day >= max) throw new UserError(`За сутки можно сделать ${max} анализов. Попробуйте завтра`);
-    const left = Math.max(0, plan.pages - await usedPages(account, plan.once, q)); if (pages > left) throw new UserError(`Нужно страниц: ${pages}, а на тарифе ${plan.name} осталось ${left}.${plan.once ? '' : ' Лимит обновится первого числа.'}`);
+    if (c.now >= plan.queue) throw new UserError(`Wait for your current analyses to finish: the ${plan.name} plan allows ${plan.queue} in the queue at once`); if (c.day >= max) throw new UserError(`You can run ${max} analyses a day. Please try again tomorrow`);
+    const left = Math.max(0, plan.pages - await usedPages(account, plan.once, q)); if (pages > left) throw new UserError(`This needs ${plural(pages, 'page', 'pages')}, and you have ${left} left on the ${plan.name} plan.${plan.once ? '' : ' Your limit resets on the 1st.'}`);
     await q('insert into starts(account_id,run_id,pages) values ($1,$2,$3)', [account, run, pages]);
   });
 }

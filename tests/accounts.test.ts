@@ -42,13 +42,13 @@ describe('регистрация', () => {
     const r = await byGoogle({ sub: '3', email: 'ann@firm.example', hd: 'firm.example' }); expect(await (await hit('runs', 'GET', ck(r))).json()).toHaveLength(1);
   });
   it('пределы: на Free два сразу, суточный предел, пять писем в час', async () => {
-    const s = () => hit('runs', 'POST', b, { demo: 'quiz' }); for (let i = 0; i < 2; i++) expect((await s()).status).toBe(201); expect((await (await s()).json()).error).toContain('можно поставить в очередь 2');
-    await sql("update runs set state='failed'"); await sql("insert into starts select id, 'x', 0 from accounts, generate_series(1,48) where email='bob@gmail.com'"); expect((await (await s()).json()).error).toContain('50 анализов'); await sql("delete from starts where run_id='x'");
+    const s = () => hit('runs', 'POST', b, { demo: 'quiz' }); for (let i = 0; i < 2; i++) expect((await s()).status).toBe(201); expect((await (await s()).json()).error).toContain('allows 2 in the queue');
+    await sql("update runs set state='failed'"); await sql("insert into starts select id, 'x', 0 from accounts, generate_series(1,48) where email='bob@gmail.com'"); expect((await (await s()).json()).error).toContain('50 analyses'); await sql("delete from starts where run_id='x'");
     for (let i = 0; i < 5; i++) await hit('auth', 'POST', '', { email: 'c@d.example' }, { step: 'email' }); expect((await hit('auth', 'POST', '', { email: 'C@d.example' }, { step: 'email' })).status).toBe(400);
   });
   it('страницы считаются по тарифу, удаление их не возвращает, неудача возвращает', async () => {
     const go = (n: number) => hit('runs', 'POST', b, { kind: 'funnel', device: 'phone', steps: Array.from({ length: n }, (_, i) => ({ url: `https://firm.example/${i}` })) }), used = async () => (await (await hit('products', 'GET', b)).json()).plan.used;
-    expect((await (await go(4)).json()).error).toContain('осталось 3'); const { id } = await (await go(2)).json(); expect(await used()).toBe(2); await hit('run', 'DELETE', b, undefined, { id }); expect(await used()).toBe(2); expect((await go(2)).status).toBe(400);
+    expect((await (await go(4)).json()).error).toContain('you have 3 left'); const { id } = await (await go(2)).json(); expect(await used()).toBe(2); await hit('run', 'DELETE', b, undefined, { id }); expect(await used()).toBe(2); expect((await go(2)).status).toBe(400);
     const x = await (await go(1)).json(); expect(await used()).toBe(3); await (await import('../src/server/products')).refund(x.id); expect(await used()).toBe(2); await sql("update runs set state='failed'");
     await sql("update accounts set plan='pro' where email='bob@gmail.com'"); await sql("update starts set at = now() - interval '40 days'"); expect(await used()).toBe(0);
   });
@@ -59,10 +59,10 @@ describe('регистрация', () => {
   it('продукты разделены, предел тарифа держится, чужой продукт не выбрать', async () => {
     const add = (name: string) => hit('products', 'POST', b, { name }), r = await add('Второй'), pc = ck(r, 'upvertly_product'), two = `${b}; ${pc}`, id = pc.split('=')[1]; expect(await (await hit('runs', 'GET', two)).json()).toEqual([]); expect((await (await hit('project', 'GET', two)).json()).name).toBe('Второй');
     const own = (await (await hit('runs', 'GET', b)).json())[0].id; expect((await hit('run', 'GET', two, undefined, { id: own })).status).toBe(200);
-    expect((await add('Третий')).status).toBe(200); expect((await (await add('Лишний')).json()).error).toContain('продуктов: 3');
+    expect((await add('Третий')).status).toBe(200); expect((await (await add('Лишний')).json()).error).toContain('3 products');
     expect((await hit('products', 'PUT', a, { id })).status).toBe(400); expect((await hit('products', 'DELETE', a, { id })).status).toBe(400); expect((await (await hit('project', 'GET', `${a}; ${pc}`)).json()).name).toBe('');
     expect((await (await hit('consent', 'GET', two)).json()).allowed).toBe(true);
-    await sql("update accounts set plan='starter' where email='bob@gmail.com'"); expect((await (await hit('runs', 'POST', two, { demo: 'quiz' })).json()).error).toContain('только для просмотра');
+    await sql("update accounts set plan='starter' where email='bob@gmail.com'"); expect((await (await hit('runs', 'POST', two, { demo: 'quiz' })).json()).error).toContain('view-only');
     expect((await hit('products', 'DELETE', b, { id })).status).toBe(200); expect((await (await hit('products', 'GET', two)).json()).items).toHaveLength(2);
   });
   it('просроченный сеанс и выход закрывают кабинет, удаление стирает всё', async () => {

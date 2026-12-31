@@ -5,10 +5,13 @@ import { quizRules, type Step } from '../src/engine/quiz';
 import { drops, gain, worstStep } from '../src/engine/funnel';
 import { vet } from '../src/engine/ai';
 import { remap } from '../src/engine/analyze';
-import { plural, topicOf, twin } from '../src/engine/words';
+import { cash, topicOf, twin } from '../src/engine/words';
+import { plural } from '../src/ui/ru';
 import { allowed, openIp, parseUrl } from '../src/engine/safety';
-import { DEMO_PROFILE } from '../src/engine/demo';
+import { DEMO_PROFILE as DEMO } from '../src/engine/demo';
 
+// Страницы здесь русские: движок разбирает их так же, как английские и польские.
+const DEMO_PROFILE: Profile = { ...DEMO, product: 'Кофе в зёрнах по подписке', offer: 'Свежий кофе в зёрнах каждый месяц: обжариваем в день отправки', country: 'Poland', language: 'Russian', price: 89, period: 'в месяц', currency: 'zł', income: 6200 };
 let n = 0;
 const el = (p: Partial<El>): El => ({ id: `e${++n}`, block: 'b1', tag: 'p', text: 'Текст', size: 16, weight: 400, role: 'text', contrast: 12, color: '#111111', bg: '#ffffff', filled: false, type: '', name: '', required: false, form: '', nav: false, fixed: false, x: 0, y: 0, w: 300, h: 40, ...p });
 const page = (els: El[], p: Partial<Scan> = {}): Scan => ({ w: 390, h: 2000, view: 780, title: '', text: els.map(e => e.text).join(' '), blocks: [{ id: 'b1', tag: 'section', name: 'Блок', text: '', x: 0, y: 0, w: 390, h: 2000 }], els, overlay: null, progress: false, ...p });
@@ -100,3 +103,4 @@ describe('адреса', () => {
   it('понимает адрес без https', () => expect(parseUrl('example.com/page').href).toBe('https://example.com/page'));
 });
 it('склоняет числа', () => expect([1, 2, 5, 11, 21, 112].map(n => plural(n, 'поле', 'поля', 'полей'))).toEqual(['1 поле', '2 поля', '5 полей', '11 полей', '21 поле', '112 полей']));
+it('ставит знак валюты там, где его ждут', () => expect([cash(24, '$'), cash(1249.5, '€'), cash(89, 'zł'), cash(20, 'CA$'), cash(5, 'SEK')]).toEqual(['$24', '€1,249.50', '89 zł', 'CA$20', '5 SEK']));

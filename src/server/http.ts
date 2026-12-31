@@ -11,8 +11,8 @@ export async function handle(fn: () => Promise<Response>) {
   catch (e) {
     if (e instanceof Denied) { const r = fail(e.message, e.status); if (e.name === 'SignedOut') r.headers.set('set-cookie', 'upvertly_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'); return r; }
     if (e instanceof UserError) return fail(e.message);
-    if (e instanceof z.ZodError || e instanceof SyntaxError) return fail('Проверьте заполнение полей');
-    console.error(e); return fail('Внутренняя ошибка. Попробуйте ещё раз', 500);
+    if (e instanceof z.ZodError || e instanceof SyntaxError) return fail('Please check the fields');
+    console.error(e); return fail('Something went wrong on our side. Please try again', 500);
   }
 }
 const str = (max: number) => z.string().trim().max(max).default('');
