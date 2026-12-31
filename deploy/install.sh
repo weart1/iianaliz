@@ -17,9 +17,11 @@ main() {
   [ "$(uname -m)" = x86_64 ] || stop 'нужен процессор x86_64'
 
   say 'Проверяю, не занято ли место'
-  local busy; busy=$(ss -Hltnp '( sport = :80 or sport = :443 )' | grep -v '"caddy"' || true)
+  local busy web=caddy listen; listen=$(ss -Hltnp '( sport = :80 or sport = :443 )')
+  if grep -q '"nginx"' <<< "$listen" && command -v nginx >/dev/null && systemctl is-active -q nginx; then web=nginx; echo 'На сервере уже есть nginx. Добавлю сайт рядом, остальные сайты не меняю'; fi
+  busy=$(grep -v "\"$web\"" <<< "$listen" || true)
   [ -z "$busy" ] || { echo "$busy"; stop 'порты 80 или 443 уже заняты другой программой. Ничего не изменено'; }
-  if [ -s /etc/caddy/Caddyfile ] && ! grep -q '^# iianaliz' /etc/caddy/Caddyfile && ! grep -q 'The Caddyfile is an easy way' /etc/caddy/Caddyfile; then stop 'на сервере уже настроен Caddy для другого сайта. Ничего не изменено'; fi
+  if [ $web = caddy ] && [ -s /etc/caddy/Caddyfile ] && ! grep -q '^# iianaliz' /etc/caddy/Caddyfile && ! grep -q 'The Caddyfile is an easy way' /etc/caddy/Caddyfile; then stop 'на сервере уже настроен Caddy для другого сайта. Ничего не изменено'; fi
   if ! systemctl cat iianaliz.service >/dev/null 2>&1 && [ -n "$(ss -Hltn "( sport = :$port )")" ]; then stop "порт $port уже занят. Ничего не изменено"; fi
 
   local ip host=${1:-}; ip=$(curl -4fsS --max-time 10 https://api.ipify.org)
@@ -27,6 +29,13 @@ main() {
   host=${host:-${ip//./-}.sslip.io}
   [[ $host =~ ^[A-Za-z0-9.-]+$ ]] || stop 'в адресе сайта лишние знаки'
   points() { getent ahostsv4 "$1" 2>/dev/null | awk '{print $1}' | grep -qxF "$ip"; }
+  local site=/etc/nginx/conf.d/iianaliz.conf acme=/var/www/iianaliz-acme
+  if [ $web = nginx ]; then
+    nginx -t 2>/dev/null || { nginx -t || true; stop 'в настройках nginx уже есть ошибка. Ничего не изменено'; }
+    local dump; dump=$(nginx -T 2>/dev/null)
+    grep -qE '^[^#]*include[[:space:]]+(/etc/nginx/)?conf\.d/\*\.conf;' <<< "$dump" || stop 'nginx настроен необычно: папка conf.d не подключена. Ничего не изменено'
+    if [ ! -f $site ] && grep -E '^[[:space:]]*server_name' <<< "$dump" | tr ' ;' '\n\n' | grep -qxF "$host"; then stop "$host уже настроен в nginx. Ничего не изменено"; fi
+  fi
   say "Проверяю, что $host ведёт на этот сервер ($ip)"
   local try=0
   until points "$host"; do
@@ -36,12 +45,15 @@ main() {
   done
 
   say 'Ставлю программы'
-  export DEBIAN_FRONTEND=noninteractive
+  # NEEDRESTART_MODE=l: не перезапускать чужие программы после установки пакетов.
+  export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
   apt-get -o DPkg::Lock::Timeout=300 update -q
-  apt-get -o DPkg::Lock::Timeout=300 install -yq git curl ca-certificates xz-utils caddy
-  if [ "$(awk '/MemTotal/{print $2}' /proc/meminfo)" -lt 4000000 ] && [ -z "$(swapon --show --noheadings)" ] && [ ! -e /swapfile ]; then
-    say 'Памяти мало, добавляю файл подкачки 3 ГБ'
-    fallocate -l 3G /swapfile; chmod 600 /swapfile; mkswap /swapfile >/dev/null; swapon /swapfile; echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  apt-get -o DPkg::Lock::Timeout=300 install -yq git curl ca-certificates xz-utils openssl
+  if [ $web = caddy ]; then apt-get install -yq caddy; elif ! command -v certbot >/dev/null; then apt-get install -yq certbot; fi
+  local swap=/swapfile-iianaliz
+  if [ "$(awk '/^(MemAvailable|SwapFree)/{n+=$2} END{print n}' /proc/meminfo)" -lt 3500000 ] && [ ! -e $swap ]; then
+    say 'Свободной памяти мало, добавляю файл подкачки 3 ГБ'
+    fallocate -l 3G $swap; chmod 600 $swap; mkswap $swap >/dev/null; swapon $swap; echo "$swap none swap sw 0 0" >> /etc/fstab
   fi
 
   id iianaliz >/dev/null 2>&1 || useradd --system --home-dir "$data" --shell /usr/sbin/nologin iianaliz
@@ -60,6 +72,8 @@ main() {
   if [ -d "$base/app/.git" ]; then as git -C "$base/app" pull --ff-only; else as git clone --depth 1 "$repo" "$base/app"; fi
   cd "$base/app"
   say 'Собираю, это несколько минут'
+  # Сборка уступает остальным программам, а если память кончится, остановится она, а не они.
+  echo 800 > /proc/$BASHPID/oom_score_adj; renice -n 15 -p $BASHPID >/dev/null
   as npm ci --no-audit --no-fund
   as env NODE_OPTIONS=--max-old-space-size=1536 NEXT_TELEMETRY_DISABLED=1 npm run build
   say 'Ставлю браузер для анализа страниц'
@@ -86,6 +100,9 @@ EnvironmentFile=$conf/env
 ExecStart=$base/node/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p $port
 Restart=on-failure
 RestartSec=5
+OOMScoreAdjust=500
+MemoryMax=1200M
+Nice=0
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
@@ -97,6 +114,7 @@ IPAddressDeny=169.254.0.0/16 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
 WantedBy=multi-user.target
 UNIT
 
+  if [ $web = caddy ]; then
   local hash; hash=$(caddy hash-password --plaintext "$(cat "$conf/password")")
   cat > /etc/caddy/Caddyfile <<CADDY
 # iianaliz: файл перезаписывается установщиком
@@ -109,19 +127,70 @@ $host {
 CADDY
   if points "www.$host"; then printf 'www.%s {\n\tredir https://%s{uri}\n}\n' "$host" "$host" >> /etc/caddy/Caddyfile; fi
   caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || stop 'Caddy не принял настройки'
+  else
+    [ -z "$(ss -Hltn '( sport = :443 )' | grep -F '[::]' || true)" ] || local v6=1
+    http() { cat <<NGINX
+# iianaliz: файл перезаписывается установщиком
+server {
+	listen 80;
+${v6:+	listen [::]:80;}
+	server_name $names;
+	location ^~ /.well-known/acme-challenge/ { root $acme; default_type text/plain; }
+	location / { return 301 https://$host\$request_uri; }
+}
+NGINX
+    }
+    tls() { cat <<NGINX
+server {
+	listen 443 ssl;
+${v6:+	listen [::]:443 ssl;}
+	server_name $1;
+	ssl_certificate /etc/letsencrypt/live/$cert/fullchain.pem;
+	ssl_certificate_key /etc/letsencrypt/live/$cert/privkey.pem;
+NGINX
+    }
+    apply() { nginx -t 2>/dev/null && systemctl reload nginx && sleep 1 && return 0; nginx -t || true; undo; stop 'nginx не принял настройки. Файл сайта убран, остальные сайты работают как раньше'; }
+    undo() { if [ -f "$conf/nginx.old" ]; then cp "$conf/nginx.old" $site; else rm -f $site; fi; if nginx -t 2>/dev/null; then systemctl reload nginx; fi; }
+    local names=$host cert=iianaliz; if points "www.$host"; then names="$host www.$host"; fi
+    if [ -f $site ]; then cp $site "$conf/nginx.old"; fi
+    install -d $acme; printf 'admin:%s\n' "$(openssl passwd -apr1 -stdin < "$conf/password")" > /etc/nginx/iianaliz.htpasswd
+    if [ ! -f $site ]; then http > $site; apply; fi
+    say 'Получаю бесплатный сертификат HTTPS'
+    certbot certonly --webroot -w $acme --cert-name $cert $(printf -- '-d %s ' $names) --non-interactive --agree-tos --register-unsafely-without-email --keep-until-expiring --expand --deploy-hook 'systemctl reload nginx' || { undo; stop 'сертификат не выдан, причина выше. Файл сайта убран, остальные сайты работают как раньше'; }
+    {
+      http; tls "$host"; cat <<NGINX
+	client_max_body_size 5m;
+	location / {
+		auth_basic "Upvertly";
+		auth_basic_user_file /etc/nginx/iianaliz.htpasswd;
+		proxy_pass http://127.0.0.1:$port;
+		proxy_http_version 1.1;
+		proxy_set_header Host \$host;
+		proxy_set_header Authorization "";
+		proxy_set_header X-Forwarded-Proto https;
+		proxy_set_header X-Forwarded-For \$remote_addr;
+		proxy_read_timeout 300s;
+	}
+}
+NGINX
+      if [ "$names" != "$host" ]; then tls "www.$host"; printf '\treturn 301 https://%s$request_uri;\n}\n' "$host"; fi
+    } > $site
+    apply
+  fi
   if ufw status 2>/dev/null | grep -q '^Status: active'; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
 
   say 'Запускаю'
-  systemctl daemon-reload; systemctl enable -q iianaliz caddy; systemctl restart iianaliz caddy
+  systemctl daemon-reload; systemctl enable -q iianaliz; systemctl restart iianaliz
+  if [ $web = caddy ]; then systemctl enable -q caddy; systemctl restart caddy; fi
   local up= me=; for _ in $(seq 45); do if me=$(curl -fsS -H "Host: $host" "http://127.0.0.1:$port/api/admin/me" 2>/dev/null); then up=1; break; fi; sleep 2; done
   [ -n "$up" ] || { journalctl -u iianaliz -n 30 --no-pager; stop 'платформа не запустилась, причина выше'; }
-  local web= auth; auth="admin:$(cat "$conf/password")"
-  for _ in $(seq 30); do if curl -fsS -o /dev/null --max-time 5 -K - "https://$host/" 2>/dev/null <<< "user = \"$auth\""; then web=1; break; fi; sleep 3; done
+  local open= auth; auth="admin:$(cat "$conf/password")"
+  for _ in $(seq 30); do if curl -fsS -o /dev/null --max-time 5 -K - "https://$host/" 2>/dev/null <<< "user = \"$auth\""; then open=1; break; fi; sleep 3; done
   local code; code=$(journalctl -u iianaliz --since '-10 min' --no-pager -o cat | sed -n 's/^Код для создания владельца админки: //p' | tail -1)
 
   printf '\n========================================\nСайт:    https://%s\nИмя:     admin\nПароль:  %s\nАдминка: https://%s/admin\n' "$host" "$(cat "$conf/password")" "$host"
   [ -z "$code" ] || printf 'Код для создания владельца: %s\n' "$code"
   printf '========================================\n'
-  [ -n "$web" ] || echo 'Платформа работает, но снаружи сайт пока не открылся. Откройте порты 80 и 443 в Networking → Firewalls и посмотрите: journalctl -u caddy -n 30'
+  [ -n "$open" ] || echo "Платформа работает, но снаружи сайт пока не открылся. Откройте порты 80 и 443 в Networking → Firewalls и посмотрите: journalctl -u $web -n 30"
 }
 main "$@"

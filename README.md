@@ -75,7 +75,7 @@ npm run password -- имя-для-входа
 
 ## Установка на сервер
 
-Нужен отдельный сервер с Ubuntu 24.04 и от 2 ГБ памяти. Выполните от root:
+Нужен сервер с Ubuntu 24.04 и от 2 ГБ памяти. Если на нём уже работает nginx, сайт добавится рядом отдельным файлом, остальные сайты не изменятся. Выполните от root:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/weart1/iianaliz/main/deploy/install.sh -o install.sh && bash install.sh
