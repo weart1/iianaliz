@@ -1,5 +1,6 @@
+import { workspace } from '@/server/accounts';
 import { createDemo, createRun, listRuns } from '@/server/runs';
 import { RunIn, handle, json } from '@/server/http';
 
-export const GET = () => handle(async () => json(await listRuns()));
-export const POST = (req: Request) => handle(async () => { const b = RunIn.parse(await req.json()); return json({ id: 'demo' in b ? await createDemo(b.demo) : await createRun(b) }, 201); });
+export const GET = (req: Request) => handle(async () => json(await listRuns(await workspace(req))));
+export const POST = (req: Request) => handle(async () => { const p = await workspace(req), b = RunIn.parse(await req.json()); return json({ id: 'demo' in b ? await createDemo(b.demo, p) : await createRun(b, false, p) }, 201); });

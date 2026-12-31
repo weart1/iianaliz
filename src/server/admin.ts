@@ -29,7 +29,7 @@ type QRow = { id: string; kind: Kind; steps: { url: string }[]; country: string;
 type QItem = Views['queue']['items'][number] & { rank: number; rule: string };
 /** Очередь проверки. Чужих оценок здесь нет: видно только, почему совет стоит посмотреть первым. */
 async function queue(me: Me) {
-  const runs = await sql<QRow>("select id, kind, steps, coalesce(profile->>'country','') as country, result from runs where state='done' and not demo order by created_at desc limit 300"), solo = await tr.reviewers() < 2;
+  const runs = await sql<QRow>(`select id, kind, steps, coalesce(profile->>'country','') as country, result from runs where state='done' and not demo and ${tr.OPEN} order by created_at desc limit 300`), solo = await tr.reviewers() < 2;
   const all = await sql<tr.ReviewRow>('select * from reviews order by id'), by = new Map<string, tr.ReviewRow[]>(); for (const r of all) { const k = `${r.run_id} ${r.key}`; by.set(k, [...by.get(k) ?? [], r]); }
   const said = new Map((await sql<{ run_id: string; finding_id: string; status: string; reason: string | null }>('select distinct on (run_id, finding_id) run_id, finding_id, status, reason from decisions order by run_id, finding_id, id desc')).map(d => [`${d.run_id} ${d.finding_id}`, d]));
   const land = new Map((await sql<{ country: string; n: number }>('select country, count(*)::int as n from examples where not excluded group by country')).map(c => [c.country, c.n])), perRule = new Map<string, number>(); for (const r of all) { const k = r.key.split('@')[0]; perRule.set(k, (perRule.get(k) ?? 0) + 1); }
@@ -57,9 +57,9 @@ async function versionsList(me: Me): Promise<VersionRow[]> {
 
 /** Один следующий шаг: что сделать, чтобы платформа стала точнее. */
 async function nextStep(me: Me): Promise<Next> {
-  const c = await tr.consent(), t = await tally(), q = can(me.role, 'review') ? await queue(me) : null, vs = await versionsList(me), sets = await setsList(), active = vs.find(v => v.state === 'trial') ?? vs.find(v => v.state === 'draft' && v.parent === vs.find(x => x.state === 'live')?.n), missing = t.train < NEED.set || t.trainSites < NEED.setSites;
+  const c = await tr.anyConsent(), t = await tally(), q = can(me.role, 'review') ? await queue(me) : null, vs = await versionsList(me), sets = await setsList(), active = vs.find(v => v.state === 'trial') ?? vs.find(v => v.state === 'draft' && v.parent === vs.find(x => x.state === 'live')?.n), missing = t.train < NEED.set || t.trainSites < NEED.setSites;
   const to = active && `/admin/version-${active.n}`;
-  if (!c?.allowed) return { title: 'Разрешите использовать анализы', text: 'Пока согласия нет, оценки видны только в проверке качества и ничему не учат. Согласие включают в кабинете.', button: 'Данные и согласия', to: '/privacy' };
+  if (!c) return { title: 'Разрешите использовать анализы', text: 'Пока согласия нет, оценки видны только в проверке качества и ничему не учат. Согласие включают в кабинете.', button: 'Данные и согласия', to: '/privacy' };
   if (active?.release.every(r => r.ok) && can(me.role, 'approve')) return { title: `Выпустите версию ${active.n}`, text: 'Экзамен сдан, пробный запуск прошёл, одобрения собраны.', button: 'Открыть версию', to };
   if (active?.state === 'trial') return { title: `Версия ${active.n} на пробном запуске`, text: active.approve.ok ? 'Она считает рядом с рабочей. Пока можно посмотреть результат и одобрить.' : 'Она считает рядом с рабочей, клиенты её пока не видят.', button: 'Открыть версию', to };
   if (active?.exam?.passed) return { title: `Запустите версию ${active.n} на пробу`, text: 'Экзамен сдан. Теперь версия неделю поработает рядом с рабочей.', button: 'Открыть версию', to };
@@ -88,8 +88,8 @@ const VIEWS: V = {
     return { alerts, next: await nextStep(me), stats: { runs: r.n, failed: r.failed, useful: share(now), graded: now.n, usd, budget }, days, live: vs.find(v => v.state === 'live')!.n, trial: vs.find(v => v.state === 'trial')?.n ?? null };
   } },
   runs: { get: async me => {
-    const rows = await sql<{ id: string; kind: Kind; title: string; state: string; stage: string; error: string | null; version: number | null; demo: boolean; created_at: Date; usd: string | null; sec: number | null; found: number; graded: number }>("select id, kind, title, state, stage, error, version, demo, created_at, result->'usage'->>'usd' as usd, extract(epoch from finished_at - created_at)::float8 as sec, coalesce(jsonb_array_length(result->'findings'),0)::int as found, (select count(distinct key)::int from reviews where run_id=runs.id) as graded from runs order by created_at desc limit 200"), open = can(me.role, 'data');
-    return rows.map(r => ({ id: r.id, kind: r.kind, title: open ? r.title : null, state: r.state, stage: r.stage, error: r.error, version: r.version, usd: r.usd === null ? null : Number(r.usd), seconds: r.sec, createdAt: iso(r.created_at), demo: r.demo, findings: r.found, graded: r.graded }));
+    const rows = await sql<{ id: string; open: boolean | null; kind: Kind; title: string; state: string; stage: string; error: string | null; version: number | null; demo: boolean; created_at: Date; usd: string | null; sec: number | null; found: number; graded: number }>(`select id, ${tr.OPEN} as open, kind, title, state, stage, error, version, demo, created_at, result->'usage'->>'usd' as usd, extract(epoch from finished_at - created_at)::float8 as sec, coalesce(jsonb_array_length(result->'findings'),0)::int as found, (select count(distinct key)::int from reviews where run_id=runs.id) as graded from runs order by created_at desc limit 200`), open = can(me.role, 'data');
+    return rows.map(r => ({ id: r.id, kind: r.kind, title: open && r.open ? r.title : null, state: r.state, stage: r.stage, error: r.error, version: r.version, usd: r.usd === null ? null : Number(r.usd), seconds: r.sec, createdAt: iso(r.created_at), demo: r.demo, findings: r.found, graded: r.graded }));
   } },
   queue: { perm: 'review', get: async me => { const q = await queue(me); return { ...q, left: q.items.length, items: q.items.slice(0, 50).map(({ rank: _, rule: _r, ...i }) => i) }; } },
   task: { perm: 'review', get: async (me, p) => {
@@ -98,8 +98,8 @@ const VIEWS: V = {
     return { run: { id, title: r.title, kind: r.kind, device: r.device, profile: r.profile, screens: r.result.screens }, key, rule: ruleName(t.rule), state: t.state as TargetState, name: t.name, screen: t.screen, finding: t.finding && { ...t.finding, status: 'new' }, why: i.why, next: next ? { run: next.run, key: next.key } : null, left: q.items.length };
   } },
   training: { perm: 'examples', get: async me => {
-    const c = await tr.consent(), t = await tally(), sets = await setsList(), graded = await count('select count(*)::int as n from (select distinct run_id, key from reviews) x'), made = await count('select count(*)::int as n from examples'), [last] = sets;
-    return { consent: !!c?.allowed, graded, ...t, waiting: Math.max(0, graded - made), lastSet: last ?? null, fresh: last ? await count("select count(*)::int as n from examples e join sites s on s.host=e.site where s.split='train' and not e.excluded and e.id not in (select example_id from set_items where set_id=$1)", [last.id]) : t.train, next: await nextStep(me), live: (await tr.live()).n, ai: aiReady() };
+    const c = await tr.anyConsent(), t = await tally(), sets = await setsList(), graded = await count('select count(*)::int as n from (select distinct run_id, key from reviews) x'), made = await count('select count(*)::int as n from examples'), [last] = sets;
+    return { consent: c, graded, ...t, waiting: Math.max(0, graded - made), lastSet: last ?? null, fresh: last ? await count("select count(*)::int as n from examples e join sites s on s.host=e.site where s.split='train' and not e.excluded and e.id not in (select example_id from set_items where set_id=$1)", [last.id]) : t.train, next: await nextStep(me), live: (await tr.live()).n, ai: aiReady() };
   } },
   // Экзаменационные примеры не показываем никому: иначе под них начнут подгонять инструкции.
   examples: { perm: 'examples', get: async () => {
@@ -115,9 +115,10 @@ const VIEWS: V = {
   journal: { perm: 'journal', get: async (_, p) => { const q = `%${(p.get('q') ?? '').slice(0, 80).replace(/[\\%_]/g, '\\$&')}%`; return (await sql<{ id: number; at: Date; who: string; role: string; action: string; detail: string }>('select * from journal where who ilike $1 or action ilike $1 or detail ilike $1 order by id desc limit 200', [q])).map(j => ({ ...j, at: iso(j.at) })); } },
   team: { perm: 'team', get: async me => (await sql<{ id: number; login: string; name: string; role: Role; active: boolean; totp_on: boolean; temporary: boolean; created_at: Date }>('select * from members order by id')).map(m => ({ id: m.id, login: m.login, name: m.name, role: m.role, active: m.active, totp: m.totp_on, temporary: m.temporary, createdAt: iso(m.created_at), self: m.id === me.id })) }
 };
-export async function consents(): Promise<Views['consents']> {
-  const h = await sql<{ allowed: boolean; at: Date }>('select allowed, at from consents where project_id=$1 order by id desc limit 50', [tr.PROJECT]);
-  return { allowed: !!h[0]?.allowed, at: h[0] ? iso(h[0].at) : null, history: h.map(x => ({ allowed: x.allowed, at: iso(x.at) })), examples: await count('select count(*)::int as n from examples'), excluded: await count('select count(*)::int as n from examples where excluded'), versions: (await sql<{ n: number }>('select distinct v.n from versions v join set_items i on i.set_id=v.set_id order by v.n')).map(v => v.n) };
+/** Без номера кабинета показывает всю платформу: это нужно админке. */
+export async function consents(p: string | null = null): Promise<Views['consents']> {
+  const h = await sql<{ allowed: boolean; at: Date }>('select allowed, at from consents where $1::text is null or project_id=$1 order by id desc limit 50', [p]), mine = "run_id in (select id from runs where $1::text is null or project_id=$1)";
+  return { allowed: p === null ? await tr.anyConsent() : !!h[0]?.allowed, at: h[0] ? iso(h[0].at) : null, history: h.map(x => ({ allowed: x.allowed, at: iso(x.at) })), examples: await count(`select count(*)::int as n from examples where ${mine}`, [p]), excluded: await count(`select count(*)::int as n from examples where excluded and ${mine}`, [p]), versions: (await sql<{ n: number }>(`select distinct v.n from versions v join set_items i on i.set_id=v.set_id join examples e on e.id=i.example_id where ${mine} order by v.n`, [p])).map(v => v.n) };
 }
 export async function view(name: string, token: string | undefined, p: URLSearchParams): Promise<unknown> {
   if (name === 'me') return auth.status(token); const v = Object.hasOwn(VIEWS, name) ? VIEWS[name as keyof Views] : undefined; if (!v) return null;
@@ -135,7 +136,7 @@ const ACTIONS: Record<string, (token: string | undefined, body: unknown) => Prom
   logout: async t => { await auth.logout(t); return { token: null }; },
   password: act(undefined, z.object({ was: pass, now: pass }), (me, b, t) => auth.changePassword(me, b.was, b.now, t), true),
   'totp-start': act(undefined, none, me => auth.totpStart(me), true), 'totp-on': act(undefined, z.object({ code: text(12) }), (me, b) => auth.totpOn(me, b.code), true), 'totp-off': act(undefined, z.object({ password: pass }), (me, b) => auth.totpOff(me, b.password)),
-  retry: act('retry', z.object({ run: text(40) }), async (me, b) => { const next = await retryRun(b.run); if (!next) throw new UserError('Этот анализ сейчас нельзя запустить заново'); await note(me, 'Анализ запущен заново', next); return { id: next }; }),
+  retry: act('retry', z.object({ run: text(40) }), async (me, b) => { const [own] = await sql<{ project_id: string }>('select project_id from runs where id=$1', [b.run]), next = own && await retryRun(b.run, own.project_id); if (!next) throw new UserError('Этот анализ сейчас нельзя запустить заново'); await note(me, 'Анализ запущен заново', next); return { id: next }; }),
   grade: act('review', z.object({ run: text(40), key: text(120), grade: z.enum(['right', 'inexact', 'wrong', 'useless', 'invented', 'missed']), reason: text(200).nullable().default(null), fix: text(600).nullable().default(null) }), (me, b) => tr.grade(me, b)),
   collect: act('build', none, me => tr.collect(me)),
   build: act('build', z.object({ set: id.nullable().default(null), instructions: text(6000, 20).nullable().default(null), hand: z.array(z.object({ rule: z.enum(ALL_RULES.map(r => r.id) as [string, ...string[]]), limit: z.number().optional(), off: z.boolean().optional() })).max(40).default([]) }), (me, b) => tr.build(me, b)),

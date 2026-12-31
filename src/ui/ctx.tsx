@@ -12,6 +12,8 @@ export type Api = {
   file: (id: string, name: string) => string;
   consent: () => Promise<Views['consents']>; saveConsent: (allowed: boolean) => Promise<Views['consents']>;
   admin: { get: <K extends keyof Views>(view: K, params?: Record<string, string>) => Promise<Views[K]>; post: <T = unknown>(action: string, body?: object) => Promise<T> };
+  /** Кто вошёл. На своём компьютере входа нет и почты тоже. */
+  account: () => Promise<{ email: string | null; hosted: boolean }>; signOut: () => Promise<unknown>; removeAccount: () => Promise<unknown>;
   /** Витрина: готовые примеры без сервера. */
   showcase?: boolean;
 };

@@ -1,0 +1,60 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+type R = Record<string, (req: Request, c: { params: Promise<never> }) => Promise<Response>>;
+let dir = '', sql: typeof import('../src/server/db').sql, acc: typeof import('../src/server/accounts'); const api: Record<string, R> = {}, mails: string[] = []; let claims: Record<string, unknown> = {};
+beforeAll(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), 'iianaliz-acc-')); delete process.env.DATABASE_URL; delete process.env.ANTHROPIC_API_KEY;
+  Object.assign(process.env, { DATA_DIR: dir, DB_MEMORY: '1', APP_HOST: 'app.example', GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 'sec', RESEND_API_KEY: 'k', MAIL_FROM: 'a@b.c' });
+  (globalThis as { __worker?: boolean }).__worker = true; // Разборы здесь не нужны, проверяем только доступ.
+  vi.stubGlobal('fetch', async (u: string, o: { body: string | URLSearchParams }) => { if (u.includes('resend')) { mails.push(JSON.parse(o.body as string).text.match(/#t=(\S+)/)[1]); return Response.json({}); } return Response.json({ id_token: `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.x` }); });
+  ({ sql } = await import('../src/server/db')); acc = await import('../src/server/accounts');
+  api.auth = await import('../src/app/api/auth/[step]/route') as unknown as R; api.runs = await import('../src/app/api/runs/route') as unknown as R; api.run = await import('../src/app/api/runs/[id]/route') as unknown as R; api.file = await import('../src/app/api/files/[run]/[file]/route') as unknown as R; api.project = await import('../src/app/api/project/route') as unknown as R; api.account = await import('../src/app/api/account/route') as unknown as R; api.consent = await import('../src/app/api/consent/route') as unknown as R;
+});
+afterAll(async () => { vi.unstubAllGlobals(); delete process.env.APP_HOST; await rm(dir, { recursive: true, force: true }); });
+const hit = (r: string, method: string, ck = '', body?: unknown, params: object = {}, q = '') => api[r][method](new Request(`https://app.example/x${q}`, { method, headers: { cookie: ck, 'x-forwarded-for': '9.9.9.9' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), { params: Promise.resolve(params as never) });
+const ck = (r: Response, n = 'upvertly_session') => r.headers.getSetCookie().map(c => c.split(';')[0]).find(c => c.startsWith(`${n}=`))!;
+const byMail = async (email: string, url = '') => { expect((await hit('auth', 'POST', '', { email, url }, { step: 'email' })).status).toBe(200); return hit('auth', 'POST', '', { token: mails.at(-1) }, { step: 'verify' }); };
+async function byGoogle(over: object, keep = true) {
+  const s = await hit('auth', 'GET', '', undefined, { step: 'google' }), q = new URL(s.headers.get('location')!).searchParams; claims = { iss: 'https://accounts.google.com', aud: 'cid', exp: Date.now() / 1000 + 60, nonce: q.get('nonce'), email_verified: true, ...over };
+  return hit('auth', 'GET', keep ? ck(s, 'upvertly_oauth') : '', undefined, { step: 'callback' }, `?code=c&state=${q.get('state')}`);
+}
+
+describe('регистрация', () => {
+  let a = '', b = '', run = '';
+  it('без входа данные закрыты', async () => { for (const [r, m] of [['runs', 'GET'], ['project', 'GET'], ['consent', 'GET'], ['account', 'GET'], ['account', 'DELETE']]) expect((await hit(r, m)).status, r).toBe(401); expect((await hit('runs', 'POST', 'upvertly_session=nope', { demo: 'quiz' })).status).toBe(401); });
+  it('ссылка из письма работает один раз и начинает разбор', async () => {
+    const r = await byMail('Ann@Firm.example', 'https://firm.example/'); a = ck(r); const { to } = await r.json(); expect(to).toMatch(/^\/run\/[a-f0-9]{16}$/); run = to.slice(5); expect(r.headers.get('set-cookie')).toMatch(/HttpOnly; SameSite=Lax.*Secure/);
+    expect((await hit('auth', 'POST', '', { token: mails.at(-1) }, { step: 'verify' })).status).toBe(400); expect(await (await hit('account', 'GET', a)).json()).toEqual({ email: 'ann@firm.example', hosted: true });
+  });
+  it('чужой разбор и снимок не открыть, не изменить и не удалить', async () => {
+    b = ck(await byGoogle({ sub: '1', email: 'bob@gmail.com' })); await mkdir(path.join(dir, 'shots', run), { recursive: true }); await writeFile(path.join(dir, 'shots', run, 'screen-0.webp'), 'x'); const f = { run, file: 'screen-0.webp' };
+    expect((await hit('file', 'GET', a, undefined, f)).status).toBe(200); expect((await hit('file', 'GET', b, undefined, f)).status).toBe(404); expect((await hit('file', 'GET', '', undefined, f)).status).toBe(404);
+    expect((await hit('run', 'GET', a, undefined, { id: run })).status).toBe(200); expect((await hit('run', 'GET', b, undefined, { id: run })).status).toBe(404); expect((await hit('run', 'DELETE', b, undefined, { id: run })).status).toBe(404); await sql("update runs set state='failed' where id=$1", [run]); expect((await hit('run', 'POST', b, { action: 'retry' }, { id: run })).status).toBe(404);
+    expect(await (await hit('runs', 'GET', b)).json()).toEqual([]); expect(await (await hit('runs', 'GET', a)).json()).toHaveLength(1);
+    await hit('project', 'PUT', a, { product: 'Чай' }); expect((await (await hit('project', 'GET', b)).json()).product).toBe('');
+  });
+  it('согласие одного клиента не открывает другого', async () => { await hit('consent', 'PUT', b, { allowed: true }); expect((await (await hit('consent', 'GET', b)).json()).allowed).toBe(true); expect((await (await hit('consent', 'GET', a)).json()).allowed).toBe(false); });
+  it('Google проверяется: чужое окно, чужое приложение, чужой ключ, неподтверждённая почта', async () => {
+    for (const p of [byGoogle({ sub: '2', email: 'x@gmail.com' }, false), byGoogle({ sub: '2', email: 'x@gmail.com', aud: 'other' }), byGoogle({ sub: '2', email: 'x@gmail.com', nonce: 'z' }), byGoogle({ sub: '2', email: 'x@gmail.com', exp: 1 }), byGoogle({ sub: '2', email: 'x@gmail.com', email_verified: false }), byGoogle({ sub: '2', email: 'ann@firm.example' })]) { const r = await p; expect(r.headers.get('location')).toContain('/login?error='); expect(ck(r)).toBeUndefined(); }
+    const r = await byGoogle({ sub: '3', email: 'ann@firm.example', hd: 'firm.example' }); expect(await (await hit('runs', 'GET', ck(r))).json()).toHaveLength(1);
+  });
+  it('пределы: три сразу, десять за сутки, пять писем в час', async () => {
+    const s = () => hit('runs', 'POST', b, { demo: 'quiz' }); for (let i = 0; i < 3; i++) expect((await s()).status).toBe(201); expect((await (await s()).json()).error).toContain('можно три');
+    await sql("update runs set state='failed'"); await sql("insert into starts select project_id from accounts, generate_series(1,7) where email='bob@gmail.com'"); expect((await (await s()).json()).error).toContain('10 анализов');
+    for (let i = 0; i < 5; i++) await hit('auth', 'POST', '', { email: 'c@d.example' }, { step: 'email' }); expect((await hit('auth', 'POST', '', { email: 'C@d.example' }, { step: 'email' })).status).toBe(400);
+  });
+  it('просроченный сеанс и выход закрывают кабинет, удаление стирает всё', async () => {
+    const c = ck(await byMail('ann@firm.example')); await hit('auth', 'POST', c, {}, { step: 'logout' }); expect((await hit('runs', 'GET', c)).status).toBe(401);
+    expect((await hit('account', 'DELETE', a)).status).toBe(200); expect((await hit('runs', 'GET', a)).status).toBe(401); expect(await sql('select 1 from runs where id=$1', [run])).toEqual([]); expect(await sql("select 1 from accounts where email='ann@firm.example'")).toEqual([]);
+    await sql("update account_sessions set expires_at=now()"); expect((await hit('runs', 'GET', b)).status).toBe(401);
+  });
+  it('команда видит клиента только с согласия, владелец попадает в основной кабинет', async () => {
+    const auth = await import('../src/server/auth'), admin = await import('../src/server/admin'), log = vi.spyOn(console, 'log').mockImplementation(() => {}); await auth.status(undefined); const code = String(log.mock.calls.at(-1)![0]).slice(-8); log.mockRestore();
+    const t = await auth.setup({ login: 'boss', name: 'Б', password: 'длинный пароль 1', code }), adm = `iianaliz_admin=${t}`; expect((await hit('runs', 'GET', adm)).status).toBe(401); await sql('update members set totp_on=true'); expect(await (await hit('account', 'GET', adm)).json()).toEqual({ email: null, hosted: true });
+    const [{ project_id: p }] = await sql<{ project_id: string }>("select project_id from accounts where email='bob@gmail.com'"), seen = async () => (await admin.view('runs', t, new URLSearchParams()) as { title: string | null }[])[0].title; expect(await seen()).not.toBeNull(); await (await import('../src/server/training')).setConsent(false, p); expect(await seen()).toBeNull();
+  });
+  it('вход выключен, пока нет ключей', async () => { delete process.env.GOOGLE_CLIENT_ID; delete process.env.MAIL_FROM; expect(await (await hit('auth', 'GET', '', undefined, { step: 'options' })).json()).toEqual({ google: false, email: false }); expect((await hit('auth', 'GET', '', undefined, { step: 'google' })).status).toBe(404); expect(acc.google()).toBe(false); });
+});

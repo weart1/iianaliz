@@ -16,8 +16,8 @@ const NAV: Nav[] = [
 ];
 const Mark = () => <svg className="mark" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#29a5db" /><path d="M8 19v-5M14 19V9M20 19v-7" stroke="#fff" strokeWidth="3.2" strokeLinecap="round" /></svg>;
 
-function Side({ fold, close }: { fold: () => void; close: () => void }) {
-  const { path, api, seat } = useApp(), admin = path === '/admin' || path.startsWith('/admin/'), me = seat.me?.me, on = (p: string) => path === p ? { 'aria-current': 'page' as const } : {};
+function Side({ fold, close, who }: { fold: () => void; close: () => void; who: Who | null }) {
+  const { path, api, seat, say } = useApp(), admin = path === '/admin' || path.startsWith('/admin/'), me = seat.me?.me, on = (p: string) => path === p ? { 'aria-current': 'page' as const } : {};
   const open = (to: string) => to === '/runs' ? /^\/(runs?|new)(\/|$)/.test(path) : /^\/admin\/(training|examples|versions?)/.test(path), ready = admin && me && !me.need;
   const nav = admin ? ready ? ADMIN_NAV.filter(n => !n[4] || can(me.role, n[4])) : [] : NAV;
   return <aside className="side" aria-label="Меню">
@@ -29,8 +29,9 @@ function Side({ fold, close }: { fold: () => void; close: () => void }) {
     </div>)}</nav>
     <div className="foot">
       {admin && me && <Link to="/admin/account" className="foot-link" onClick={close} title="Мой вход" {...on('/admin/account')}><Icon n="user" /><span className="t">{me.name}, {ROLES[me.role][0].toLowerCase()}</span></Link>}
-      <Link to={admin ? '/' : '/admin'} className="foot-link" onClick={close} title={admin ? 'В кабинет' : 'В админку'}><Icon n={admin ? 'store' : 'settings'} /><span className="t">{admin ? 'В кабинет' : 'Админка'}</span></Link>
-      <p className="where t">{api.showcase ? 'Витрина, данные выдуманы' : 'Работает на вашем компьютере'}</p></div>
+      {!admin && who?.email && <button className="foot-link" title="Выйти" onClick={() => void api.signOut().then(() => location.assign('/'), e => say(e instanceof Error ? e.message : 'Не получилось выйти'))}><Icon n="user" /><span className="t">Выйти</span></button>}
+      {(admin || !who?.email) && <Link to={admin ? '/' : '/admin'} className="foot-link" onClick={close} title={admin ? 'В кабинет' : 'В админку'}><Icon n={admin ? 'store' : 'settings'} /><span className="t">{admin ? 'В кабинет' : 'Админка'}</span></Link>}
+      <p className="where t">{api.showcase ? 'Витрина, данные выдуманы' : who?.email ?? (who?.hosted ? 'Кабинет владельца' : 'Работает на вашем компьютере')}</p></div>
   </aside>;
 }
 
@@ -49,6 +50,7 @@ function Route() {
   return <div className="wrap"><h1 className="page-title">Такой страницы нет</h1><Link to="/" className="btn">На главную</Link></div>;
 }
 
+type Who = Awaited<ReturnType<Api['account']>>;
 export function App({ api, path, go, href }: { api: Api; path: string; go: (to: string) => void; href: (to: string) => string }) {
   const [rail, setRail] = useState(false), [menu, setMenu] = useState(false), [toast, setToast] = useState(''), view = useRef<HTMLDivElement>(null), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const say = useCallback((t: string) => { setToast(t); clearTimeout(timer.current); timer.current = setTimeout(() => setToast(''), 3600); }, []);
@@ -58,12 +60,13 @@ export function App({ api, path, go, href }: { api: Api; path: string; go: (to: 
   const reload = useCallback(async () => { try { setMe(await api.admin.get('me')); setLost(''); } catch (e) { setLost(e instanceof Error ? e.message : 'Сервер не отвечает'); } }, [api]);
   useEffect(() => { if (admin && !me) void reload(); }, [admin, me, reload]);
   useEffect(() => { const f = () => void reload(); addEventListener('admin-out', f); return () => removeEventListener('admin-out', f); }, [reload]);
+  const [who, setWho] = useState<Who | null>(null); useEffect(() => { if (!admin && !who) api.account().then(setWho, () => {}); }, [api, admin, who]);
   const ctx = useMemo(() => ({ api, path, go, href, say, seat: { me, error: lost, reload } }), [api, path, go, href, say, me, lost, reload]);
   return <Provider value={ctx}>
     <div className={`app${rail ? ' rail' : ''}${menu ? ' menu-open' : ''}`} onKeyDown={e => { if (e.key === 'Escape') setMenu(false); }}>
       <div className="mobile"><button onClick={() => setMenu(true)} aria-label="Открыть меню" aria-expanded={menu}><Icon n="menu" /></button><span>Анализ страниц</span></div>
       {menu && <button className="veil" aria-label="Закрыть меню" onClick={() => setMenu(false)} />}
-      <Side fold={() => menu ? setMenu(false) : setRail(r => !r)} close={() => setMenu(false)} />
+      <Side fold={() => menu ? setMenu(false) : setRail(r => !r)} close={() => setMenu(false)} who={who} />
       <main className="main"><div className="scroll" ref={view} tabIndex={-1} id="view">{api.showcase && admin && <p className="demo-strip">Учебный пример: сайты, люди и оценки выдуманы</p>}<Route /></div></main>
     </div>
     <div role="status" aria-live="polite">{toast && <div className="toast">{toast}</div>}</div>

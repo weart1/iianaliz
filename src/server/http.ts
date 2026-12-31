@@ -9,7 +9,7 @@ export const fail = (error: string, status = 400) => json({ error }, status);
 export async function handle(fn: () => Promise<Response>) {
   try { return await fn(); }
   catch (e) {
-    if (e instanceof Denied) return fail(e.message, e.status);
+    if (e instanceof Denied) { const r = fail(e.message, e.status); if (e.name === 'SignedOut') r.headers.set('set-cookie', 'upvertly_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'); return r; }
     if (e instanceof UserError) return fail(e.message);
     if (e instanceof z.ZodError || e instanceof SyntaxError) return fail('Проверьте заполнение полей');
     console.error(e); return fail('Внутренняя ошибка. Попробуйте ещё раз', 500);

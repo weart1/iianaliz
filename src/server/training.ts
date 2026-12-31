@@ -13,7 +13,7 @@ import { DATA, sql, tx } from './db';
 import { note } from './journal';
 
 export const PROJECT = 'main', SHOTS = path.join(DATA, 'shots');
-export type RunRow = { id: string; kind: Kind; device: Run['device']; title: string; steps: Run['steps']; profile: Profile; demo: boolean; result: Result; created_at: string | Date };
+export type RunRow = { id: string; project_id: string; kind: Kind; device: Run['device']; title: string; steps: Run['steps']; profile: Profile; demo: boolean; result: Result; created_at: string | Date };
 
 // ---------- Версия, которая работает сейчас ----------
 export type VersionDb = { n: number; parent: number | null; set_id: number | null; config: Config; changes: Change[]; note: string; state: 'draft' | 'trial' | 'live' | 'old' | 'rejected'; author: string; created_at: string | Date; trial_at: string | Date | null; live_at: string | Date | null };
@@ -27,13 +27,17 @@ const brainOf = (v: Pick<VersionDb, 'n' | 'config'>, f: Fact[]): Brain => ({ ver
 export const liveBrain = async () => brainOf(await live(), await facts());
 
 // ---------- Согласие ----------
-export async function consent() { const [c] = await sql<{ id: number; allowed: boolean; at: string | Date }>('select * from consents where project_id=$1 order by id desc limit 1', [PROJECT]); return c ?? null; }
+export async function consent(p = PROJECT) { const [c] = await sql<{ id: number; allowed: boolean; at: string | Date }>('select * from consents where project_id=$1 order by id desc limit 1', [p]); return c ?? null; }
+/** Разрешил ли обучение хоть один кабинет. */
+export const anyConsent = async () => (await sql('select 1 from (select distinct on (project_id) allowed from consents order by project_id, id desc) c where allowed limit 1')).length > 0;
+/** Какие анализы видит команда: основной кабинет и клиенты, которые дали согласие. */
+export const OPEN = `(project_id='${PROJECT}' or (select allowed from consents c where c.project_id=runs.project_id order by c.id desc limit 1))`;
 /** Отказ сразу исключает все примеры. Новое согласие возвращает их и подхватывает уже готовые оценки. */
-export async function setConsent(allowed: boolean) {
-  if ((await consent())?.allowed === allowed) return;
-  await tx(async q => { await q('insert into consents(project_id,allowed) values ($1,$2)', [PROJECT, allowed]); await q('update examples set excluded=$1', [!allowed]); });
+export async function setConsent(allowed: boolean, p = PROJECT) {
+  if ((await consent(p))?.allowed === allowed) return;
+  await tx(async q => { await q('insert into consents(project_id,allowed) values ($1,$2)', [p, allowed]); await q('update examples set excluded=$1 where run_id in (select id from runs where project_id=$2)', [!allowed, p]); });
   await note(null, allowed ? 'Согласие на дообучение дано' : 'Согласие на дообучение отозвано');
-  if (allowed) for (const r of await sql<{ run_id: string; key: string }>('select distinct run_id, key from reviews')) await settle(r.run_id, r.key);
+  if (allowed) for (const r of await sql<{ run_id: string; key: string }>('select distinct run_id, key from reviews where run_id in (select id from runs where project_id=$1)', [p])) await settle(r.run_id, r.key);
 }
 
 // ---------- Оценки и примеры ----------
@@ -56,7 +60,7 @@ async function place(host: string) {
 }
 /** Если люди сошлись во мнении и согласие действует, оценка становится примером. */
 async function settle(run: string, key: string) {
-  const c = await consent(), r = await runRow(run); if (!c?.allowed || !r || r.demo) return false;
+  const r = await runRow(run); if (!r || r.demo) return false; const c = await consent(r.project_id); if (!c?.allowed) return false;
   const all = await sql<ReviewRow>('select * from reviews where run_id=$1 and key=$2 order by id', [run, key]), v = verdictOf(all, await reviewers() < 2), t = targetsOf(r.result).find(t => t.key === key); if (v.state !== 'done' || !t) return false;
   const url = r.steps[t.screen ?? 0]?.url || r.steps.find(s => s.url)!.url, site = siteOf(url), f = t.finding, fix = all.filter(x => x.expected === v.expected && x.fix).at(-1)?.fix ?? null; await place(site);
   await sql(`insert into examples(run_id,key,rule,expected,fix,advice,trust,site,country,niche,consent_id) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
@@ -64,7 +68,7 @@ async function settle(run: string, key: string) {
   return true;
 }
 export async function grade(me: Me, b: { run: string; key: string; grade: Grade; reason: string | null; fix: string | null }) {
-  const r = await runRow(b.run), t = r && !r.demo && targetsOf(r.result).find(t => t.key === b.key); if (!t) throw new UserError('Этот совет уже не найти: разбор удалён или запущен заново');
+  const r = await runRow(b.run), t = r && !r.demo && targetsOf(r.result).find(t => t.key === b.key); if (!t || r.project_id !== PROJECT && !(await consent(r.project_id))?.allowed) throw new UserError('Этот совет уже не найти: разбор удалён, запущен заново или клиент отозвал согласие');
   if (!GRADES[t.state].some(g => g[0] === b.grade)) throw new UserError('Такая оценка здесь не подходит');
   const fix = b.fix?.trim() || null, reason = b.grade === 'right' ? null : b.reason; if (b.grade !== 'right' && !REASONS[b.grade].includes(reason ?? '')) throw new UserError('Выберите причину'); if (b.grade === 'inexact' && !fix) throw new UserError('Напишите, как должно быть');
   const all = await sql<ReviewRow>('select * from reviews where run_id=$1 and key=$2 order by id', [b.run, b.key]), mine = all.filter(x => x.member_id === me.id).at(-1), solo = await reviewers() < 2;

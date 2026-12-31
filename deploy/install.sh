@@ -84,6 +84,8 @@ main() {
 
   # Свои настройки, например ANTHROPIC_API_KEY, пишите в /etc/iianaliz/env: обновление его не трогает.
   [ -f "$conf/env" ] || { (umask 077; echo '# ANTHROPIC_API_KEY=' > "$conf/env"); }
+  # Свои ключи не трогаем, только подсказываем названия новых.
+  local k; for k in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY MAIL_FROM; do grep -q "$k=" "$conf/env" || echo "# $k=" >> "$conf/env"; done
   [ -f "$conf/password" ] || { (umask 077; openssl rand -hex 12 > "$conf/password"); }
 
   cat > /etc/systemd/system/iianaliz.service <<UNIT
@@ -119,7 +121,8 @@ UNIT
   cat > /etc/caddy/Caddyfile <<CADDY
 # iianaliz: файл перезаписывается установщиком
 $host {
-	basicauth {
+	@admin path /admin /admin/* /api/admin/*
+	basicauth @admin {
 		admin $hash
 	}
 	reverse_proxy 127.0.0.1:$port
@@ -160,7 +163,17 @@ NGINX
     {
       http; tls "$host"; cat <<NGINX
 	client_max_body_size 5m;
+	# Клиенты входят в кабинет сами. Общим паролем закрыта только админка.
 	location / {
+		proxy_pass http://127.0.0.1:$port;
+		proxy_http_version 1.1;
+		proxy_set_header Host \$host;
+		proxy_set_header Authorization "";
+		proxy_set_header X-Forwarded-Proto https;
+		proxy_set_header X-Forwarded-For \$remote_addr;
+		proxy_read_timeout 300s;
+	}
+	location ~ ^/(admin|api/admin)(/|\$) {
 		auth_basic "Upvertly";
 		auth_basic_user_file /etc/nginx/iianaliz.htpasswd;
 		proxy_pass http://127.0.0.1:$port;
@@ -188,9 +201,10 @@ NGINX
   for _ in $(seq 30); do if curl -fsS -o /dev/null --max-time 5 -K - "https://$host/" 2>/dev/null <<< "user = \"$auth\""; then open=1; break; fi; sleep 3; done
   local code; code=$(journalctl -u iianaliz --since '-10 min' --no-pager -o cat | sed -n 's/^Код для создания владельца админки: //p' | tail -1)
 
-  printf '\n========================================\nСайт:    https://%s\nИмя:     admin\nПароль:  %s\nАдминка: https://%s/admin\n' "$host" "$(cat "$conf/password")" "$host"
+  printf '\n========================================\nСайт:    https://%s\nАдминка: https://%s/admin\nИмя:     admin\nПароль:  %s\n' "$host" "$host" "$(cat "$conf/password")"
   [ -z "$code" ] || printf 'Код для создания владельца: %s\n' "$code"
   printf '========================================\n'
+  grep -Eq '^(GOOGLE_CLIENT_ID|RESEND_API_KEY)=.' "$conf/env" || echo "Регистрация пока закрыта: добавьте ключи Google или Resend в $conf/env, затем systemctl restart iianaliz"
   [ -n "$open" ] || echo "Платформа работает, но снаружи сайт пока не открылся. Откройте порты 80 и 443 в Networking → Firewalls и посмотрите: journalctl -u $web -n 30"
 }
 main "$@"

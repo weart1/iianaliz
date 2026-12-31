@@ -5,7 +5,7 @@ import type { Kind, Profile, Result, Run, RunInput, Status } from '../engine/typ
 import { analyze } from '../engine/analyze';
 import { DEMOS, DEMO_PROFILE } from '../engine/demo';
 import { UserError, parseUrl } from '../engine/safety';
-import { sql } from './db';
+import { sql, tx } from './db';
 import { note } from './journal';
 import { PROJECT, SHOTS, liveBrain, saveSnap, shadow } from './training';
 
@@ -14,11 +14,22 @@ const LIMIT_MS = 6 * 60_000;
 export const EMPTY: Profile = { name: '', product: '', offer: '', country: '', language: '', audience: '', price: null, period: '', currency: '', income: null, culture: '' };
 const g = globalThis as { __worker?: boolean };
 
-export async function getProfile(): Promise<Profile> {
-  const [r] = await sql<{ profile: Profile }>('select profile from projects where id=$1', [PROJECT]); if (r) return { ...EMPTY, ...r.profile };
-  await sql('insert into projects(id,profile) values ($1,$2) on conflict do nothing', [PROJECT, JSON.stringify(EMPTY)]); return EMPTY;
+/** Предел на одного клиента: очередь общая, а каждый анализ занимает браузер. В основном кабинете предела нет. */
+async function start(p: string) {
+  if (p === PROJECT) return; const max = Number(process.env.RUNS_PER_DAY) || 10;
+  await tx(async q => {
+    await q('select 1 from projects where id=$1 for update', [p]);
+    const [c] = await q<{ day: number; now: number }>("select (select count(*)::int from starts where project_id=$1 and at > now() - interval '1 day') as day, (select count(*)::int from runs where project_id=$1 and state in ('queued','running')) as now", [p]);
+    if (c.now >= 3) throw new UserError('Дождитесь конца начатых анализов: одновременно можно три'); if (c.day >= max) throw new UserError(`За сутки можно сделать ${max} анализов. Попробуйте завтра`);
+    await q('insert into starts(project_id) values ($1)', [p]);
+  });
 }
-export async function saveProfile(p: Profile) { await getProfile(); await sql('update projects set profile=$2, updated_at=now() where id=$1', [PROJECT, JSON.stringify(p)]); return p; }
+// Кабинет по умолчанию основной. Забытый параметр покажет пустоту, а не чужие данные.
+export async function getProfile(p = PROJECT): Promise<Profile> {
+  const [r] = await sql<{ profile: Profile }>('select profile from projects where id=$1', [p]); if (r) return { ...EMPTY, ...r.profile };
+  await sql('insert into projects(id,profile) values ($1,$2) on conflict do nothing', [p, JSON.stringify(EMPTY)]); return EMPTY;
+}
+export async function saveProfile(p: Profile, id = PROJECT) { await getProfile(id); await sql('update projects set profile=$2, updated_at=now() where id=$1', [id, JSON.stringify(p)]); return p; }
 
 type Row = { id: string; kind: Kind; device: Run['device']; title: string; steps: Run['steps']; profile: Profile; demo: boolean; state: Run['state']; stage: string; error: string | null; result: Result | null; created_at: string | Date };
 const toRun = (r: Row, d: { finding_id: string; status: Status }[] = []): Run => {
@@ -27,37 +38,39 @@ const toRun = (r: Row, d: { finding_id: string; status: Status }[] = []): Run =>
 };
 const LATEST = 'select distinct on (run_id, finding_id) run_id, finding_id, status from decisions';
 
-export async function listRuns(): Promise<Run[]> {
-  const rows = await sql<Row>('select * from runs where project_id=$1 order by created_at desc limit 100', [PROJECT]);
-  const d = await sql<{ run_id: string; finding_id: string; status: Status }>(`${LATEST} order by run_id, finding_id, id desc`);
+export async function listRuns(p = PROJECT): Promise<Run[]> {
+  const rows = await sql<Row>('select * from runs where project_id=$1 order by created_at desc limit 100', [p]);
+  const d = await sql<{ run_id: string; finding_id: string; status: Status }>(`${LATEST} where run_id = any($1) order by run_id, finding_id, id desc`, [rows.map(r => r.id)]);
   return rows.map(r => toRun(r, d.filter(x => x.run_id === r.id)));
 }
-export async function getRun(id: string): Promise<Run | null> {
-  const [r] = await sql<Row>('select * from runs where id=$1', [id]); if (!r) return null;
+export async function getRun(id: string, p = PROJECT): Promise<Run | null> {
+  const [r] = await sql<Row>('select * from runs where id=$1 and project_id=$2', [id, p]); if (!r) return null;
   return toRun(r, await sql(`${LATEST} where run_id=$1 order by run_id, finding_id, id desc`, [id]));
 }
 
-export async function createRun(input: RunInput, demo = false) {
+export async function createRun(input: RunInput, demo = false, p = PROJECT) {
   for (const s of input.steps) if (s.url) s.url = parseUrl(s.url).href;
   if (!input.steps.some(s => s.url)) throw new UserError('Добавьте хотя бы одну ссылку');
-  const id = randomBytes(8).toString('hex'), own = await getProfile();
+  const id = randomBytes(8).toString('hex'), own = await getProfile(p); await start(p);
   const title = input.title.trim() || new URL(input.steps.find(s => s.url)!.url).hostname.replace(/^www\./, '');
-  await sql('insert into runs(id,project_id,kind,device,title,steps,profile,demo,stage) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [id, PROJECT, input.kind, input.device, title, JSON.stringify(input.steps), JSON.stringify({ ...(demo ? DEMO_PROFILE : own), about: input.about?.trim() || undefined }), demo, 'Ждёт очереди']);
+  await sql('insert into runs(id,project_id,kind,device,title,steps,profile,demo,stage) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [id, p, input.kind, input.device, title, JSON.stringify(input.steps), JSON.stringify({ ...(demo ? DEMO_PROFILE : own), about: input.about?.trim() || undefined }), demo, 'Ждёт очереди']);
   void work(); return id;
 }
-export const createDemo = (k: Kind) => createRun(structuredClone(DEMOS[k]), true);
+export const createDemo = (k: Kind, p = PROJECT) => createRun(structuredClone(DEMOS[k]), true, p);
 
 /** Оценённый разбор остаётся как есть: на него ссылаются примеры. Вместо него запускается новый. */
-export async function retryRun(id: string): Promise<string | null> {
-  if ((await sql('select 1 from reviews where run_id=$1 limit 1', [id])).length) { const old = await getRun(id); return old && createRun({ kind: old.kind, device: old.device, title: old.title, steps: old.steps, about: old.profile.about }, old.demo); }
+export async function retryRun(id: string, p = PROJECT): Promise<string | null> {
+  const old = await getRun(id, p); if (!old || (old.state !== 'done' && old.state !== 'failed')) return null;
+  if ((await sql('select 1 from reviews where run_id=$1 limit 1', [id])).length) return createRun({ kind: old.kind, device: old.device, title: old.title, steps: old.steps, about: old.profile.about }, old.demo, p);
+  await start(p);
   const r = await sql("update runs set state='queued', stage='Ждёт очереди', error=null, result=null, finished_at=null, created_at=now() where id=$1 and state in ('done','failed') returning id", [id]);
   if (r.length) { await sql('delete from decisions where run_id=$1', [id]); await sql('delete from scans where run_id=$1', [id]); void work(); } return r.length ? id : null;
 }
-export async function removeRun(id: string) {
-  const [e] = await sql<{ n: number }>('select count(*)::int as n from examples where run_id=$1', [id]), r = await sql('delete from runs where id=$1 returning id', [id]); if (r.length && e.n) await note(null, 'Удалён анализ', `Вместе с ним удалено примеров: ${e.n}`); if (r.length) await rm(path.join(SHOTS, id), { recursive: true, force: true }); return r.length > 0;
+export async function removeRun(id: string, p = PROJECT) {
+  const [e] = await sql<{ n: number }>('select count(*)::int as n from examples where run_id=$1', [id]), r = await sql('delete from runs where id=$1 and project_id=$2 returning id', [id, p]); if (r.length && e.n) await note(null, 'Удалён анализ', `Вместе с ним удалено примеров: ${e.n}`); if (r.length) await rm(path.join(SHOTS, id), { recursive: true, force: true }); return r.length > 0;
 }
-export async function decide(id: string, finding: string, status: Status, reason: string | null) {
-  const run = await getRun(id); if (!run?.result?.findings.some(f => f.id === finding)) return false;
+export async function decide(id: string, finding: string, status: Status, reason: string | null, p = PROJECT) {
+  const run = await getRun(id, p); if (!run?.result?.findings.some(f => f.id === finding)) return false;
   await sql('insert into decisions(run_id,finding_id,status,reason) values ($1,$2,$3,$4)', [id, finding, status, reason]); return true;
 }
 
