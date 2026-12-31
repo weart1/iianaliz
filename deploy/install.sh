@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Ставит или обновляет платформу на своём сервере с Ubuntu 24.04. Запускать от root:
+#   bash install.sh [домен]
+# Без домена берётся бесплатный адрес вида 1-2-3-4.sslip.io. Данные и пароли при обновлении сохраняются.
+set -Eeuo pipefail
+trap 'echo; echo "Установка остановилась на строке $LINENO. Скопируйте последние 30 строк и пришлите их."' ERR
+
+main() {
+  local repo=https://github.com/weart1/iianaliz.git node=22.21.1 port=3107
+  local base=/opt/iianaliz data=/var/lib/iianaliz conf=/etc/iianaliz
+  say() { printf '\n== %s\n' "$*"; }
+  stop() { trap - ERR; printf '\nСтоп: %s\n' "$*"; exit 1; }
+  as() { runuser -u iianaliz -- env HOME="$data" PATH="$base/node/bin:/usr/bin:/bin" PLAYWRIGHT_BROWSERS_PATH="$base/browsers" "$@"; }
+
+  [ "$(id -u)" = 0 ] || stop 'запустите от root'
+  . /etc/os-release; [ "${ID:-}" = ubuntu ] || stop 'нужен сервер с Ubuntu'
+  [ "$(uname -m)" = x86_64 ] || stop 'нужен процессор x86_64'
+
+  say 'Проверяю, не занято ли место'
+  local busy; busy=$(ss -Hltnp '( sport = :80 or sport = :443 )' | grep -v '"caddy"' || true)
+  [ -z "$busy" ] || { echo "$busy"; stop 'порты 80 или 443 уже заняты другой программой. Ничего не изменено'; }
+  if [ -s /etc/caddy/Caddyfile ] && ! grep -q '^# iianaliz' /etc/caddy/Caddyfile && ! grep -q 'The Caddyfile is an easy way' /etc/caddy/Caddyfile; then stop 'на сервере уже настроен Caddy для другого сайта. Ничего не изменено'; fi
+  if ! systemctl cat iianaliz.service >/dev/null 2>&1 && [ -n "$(ss -Hltn "( sport = :$port )")" ]; then stop "порт $port уже занят. Ничего не изменено"; fi
+
+  say 'Ставлю программы'
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get -o DPkg::Lock::Timeout=300 update -q
+  apt-get -o DPkg::Lock::Timeout=300 install -yq git curl ca-certificates xz-utils caddy
+  if [ "$(awk '/MemTotal/{print $2}' /proc/meminfo)" -lt 4000000 ] && [ -z "$(swapon --show --noheadings)" ] && [ ! -e /swapfile ]; then
+    say 'Памяти мало, добавляю файл подкачки 3 ГБ'
+    fallocate -l 3G /swapfile; chmod 600 /swapfile; mkswap /swapfile >/dev/null; swapon /swapfile; echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  fi
+
+  id iianaliz >/dev/null 2>&1 || useradd --system --home-dir "$data" --shell /usr/sbin/nologin iianaliz
+  install -d -o iianaliz -g iianaliz -m 750 "$data"; install -d -o iianaliz -g iianaliz "$base" "$base/browsers"; install -d -m 700 "$conf"
+
+  if [ "$("$base/node/bin/node" -v 2>/dev/null || true)" != "v$node" ]; then
+    say "Ставлю Node.js $node"
+    local tmp f="node-v$node-linux-x64.tar.xz"; tmp=$(mktemp -d)
+    curl -fsSL -o "$tmp/$f" "https://nodejs.org/dist/v$node/$f"
+    curl -fsSL "https://nodejs.org/dist/v$node/SHASUMS256.txt" | grep " $f\$" > "$tmp/sum"; (cd "$tmp" && sha256sum -c sum)
+    install -d "$base/node"; tar -xJf "$tmp/$f" -C "$base/node" --strip-components=1 --no-same-owner
+  fi
+
+  say 'Скачиваю проект'
+  systemctl stop iianaliz 2>/dev/null || true
+  if [ -d "$base/app/.git" ]; then as git -C "$base/app" pull --ff-only; else as git clone --depth 1 "$repo" "$base/app"; fi
+  cd "$base/app"
+  say 'Собираю, это несколько минут'
+  as npm ci --no-audit --no-fund
+  as env NODE_OPTIONS=--max-old-space-size=1536 NEXT_TELEMETRY_DISABLED=1 npm run build
+  say 'Ставлю браузер для анализа страниц'
+  env PATH="$base/node/bin:$PATH" node_modules/.bin/playwright install-deps chromium
+  as npm run browser
+
+  local host=${1:-}
+  if [ -z "$host" ] && [ -f "$conf/host" ]; then host=$(cat "$conf/host"); fi
+  if [ -z "$host" ]; then local ip; ip=$(curl -4fsS --max-time 10 https://api.ipify.org); host="${ip//./-}.sslip.io"; fi
+  [[ $host =~ ^[A-Za-z0-9.-]+$ ]] || stop 'в адресе сайта лишние знаки'
+  echo "$host" > "$conf/host"
+
+  # Свои настройки, например ANTHROPIC_API_KEY, пишите в /etc/iianaliz/env: обновление его не трогает.
+  [ -f "$conf/env" ] || { (umask 077; echo '# ANTHROPIC_API_KEY=' > "$conf/env"); }
+  [ -f "$conf/password" ] || { (umask 077; openssl rand -hex 12 > "$conf/password"); }
+
+  cat > /etc/systemd/system/iianaliz.service <<UNIT
+[Unit]
+Description=iianaliz
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=iianaliz
+WorkingDirectory=$base/app
+Environment=NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOME=$data DATA_DIR=$data/data PLAYWRIGHT_BROWSERS_PATH=$base/browsers APP_HOST=$host
+EnvironmentFile=$conf/env
+ExecStart=$base/node/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p $port
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=$data $base/app/.next
+IPAddressDeny=169.254.0.0/16 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+  local hash; hash=$(caddy hash-password --plaintext "$(cat "$conf/password")")
+  cat > /etc/caddy/Caddyfile <<CADDY
+# iianaliz: файл перезаписывается установщиком
+$host {
+	basicauth {
+		admin $hash
+	}
+	reverse_proxy 127.0.0.1:$port
+}
+CADDY
+  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || stop 'Caddy не принял настройки'
+  if ufw status 2>/dev/null | grep -q '^Status: active'; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
+
+  say 'Запускаю'
+  systemctl daemon-reload; systemctl enable -q iianaliz caddy; systemctl restart iianaliz caddy
+  local up= me=; for _ in $(seq 45); do if me=$(curl -fsS -H "Host: $host" "http://127.0.0.1:$port/api/admin/me" 2>/dev/null); then up=1; break; fi; sleep 2; done
+  [ -n "$up" ] || { journalctl -u iianaliz -n 30 --no-pager; stop 'платформа не запустилась, причина выше'; }
+  local web= auth; auth="admin:$(cat "$conf/password")"
+  for _ in $(seq 30); do if curl -fsS -o /dev/null --max-time 5 -K - "https://$host/" 2>/dev/null <<< "user = \"$auth\""; then web=1; break; fi; sleep 3; done
+  local code; code=$(journalctl -u iianaliz --since '-10 min' --no-pager -o cat | sed -n 's/^Код для создания владельца админки: //p' | tail -1)
+
+  printf '\n========================================\nСайт:    https://%s\nИмя:     admin\nПароль:  %s\nАдминка: https://%s/admin\n' "$host" "$(cat "$conf/password")" "$host"
+  [ -z "$code" ] || printf 'Код для создания владельца: %s\n' "$code"
+  printf '========================================\n'
+  [ -n "$web" ] || echo 'Платформа работает, но снаружи сайт пока не открылся. Откройте порты 80 и 443 в Networking → Firewalls и посмотрите: journalctl -u caddy -n 30'
+}
+main "$@"
