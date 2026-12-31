@@ -157,7 +157,7 @@ const ACTIONS: Record<string, (token: string | undefined, body: unknown) => Prom
     await sql("update facts set state='approved', approved_by=$2 where id=$1", [b.id, me.id]); await note(me, 'Утверждён факт', f.text);
   }),
   'fact-archive': act('facts', one, async (me, b) => { const [f] = await sql<{ text: string }>("update facts set state='archived' where id=$1 returning text", [b.id]); if (!f) throw new UserError('Факт не найден'); await note(me, 'Факт убран', f.text); }),
-  'client-plan': act('team', z.object({ id, plan: z.enum(['free', 'starter', 'pro', 'plus']) }), async (me, b) => { const [a] = await sql<{ email: string }>('update accounts set plan=$2 where id=$1 returning email', [b.id, b.plan]); if (!a) throw new UserError('Клиент не найден'); await note(me, 'Изменён тариф клиента', `№${b.id}: ${PLANS[b.plan].name}`); }),
+  'client-plan': act('team', z.object({ id, plan: z.enum(['free', 'starter', 'pro', 'elite']) }), async (me, b) => { const [a] = await sql<{ email: string }>('update accounts set plan=$2 where id=$1 returning email', [b.id, b.plan]); if (!a) throw new UserError('Клиент не найден'); await note(me, 'Изменён тариф клиента', `№${b.id}: ${PLANS[b.plan].name}`); }),
   'member-add': act('team', z.object({ login, name: text(80, 1), role }), (me, b) => auth.addMember(me, b)), 'member-set': act('team', z.object({ id, role, active: z.boolean() }), (me, b) => auth.setMember(me, b.id, b)), 'member-reset': act('team', one, (me, b) => auth.resetMember(me, b.id))
 };
 export async function action(name: string, token: string | undefined, body: unknown): Promise<Out | null> { return Object.hasOwn(ACTIONS, name) ? ACTIONS[name](token, body) : null; }
