@@ -24,7 +24,7 @@ svg.i{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .side{position:relative;isolation:isolate;display:flex;flex-direction:column;height:100dvh;padding:17px 12px 14px 8px;color:var(--shell-ink);font-size:var(--t-nav)}
 .brand{display:flex;align-items:center;justify-content:space-between;padding:3px 6px 0 7px;height:32px;margin-bottom:12px}
 .brand button{color:var(--shell-ink-2);display:grid;place-items:center;width:32px;height:32px;margin-right:-6px}
-.mark{width:27px;height:27px;display:block}
+.brand a{color:#fff}.logo{height:23px;width:auto;display:block;margin-top:3px}.mark{width:30px;height:30px;display:none}.rail .logo{display:none}.rail .mark{display:block}
 .search{display:flex;align-items:center;gap:9px;width:100%;height:33px;padding:0 10px;border-radius:var(--r-item);background:linear-gradient(#232323,#2a2a2a);box-shadow:inset 0 0 0 1px var(--shell-line);color:var(--shell-ink-2);flex:none}
 .search kbd{margin-left:auto;font:inherit;font-size:13px}
 .nav{flex:1;overflow:auto;margin:15px -8px 8px 0;padding-right:8px;scrollbar-width:thin;scrollbar-color:#6d6d6d transparent}

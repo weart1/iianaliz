@@ -1,4 +1,5 @@
 'use client';
+import { Logo, Mark } from './logo';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Kind } from '../engine/types';
 import { Provider, Link, useApp, type Api } from './ctx';
@@ -16,14 +17,13 @@ const NAV: Nav[] = [
   ['/runs', 'Analyses', 'inbox', [['/runs/landing', 'Landing pages'], ['/runs/quiz', 'Quizzes'], ['/runs/funnel', 'Funnels'], ['/runs/creative', 'Ad creatives'], ['/runs/path', 'Ads with pages']]],
   ['/ideas', 'Suggestions', 'bulb'], ['/briefs', 'Briefs', 'file'], ['/market', 'Market & product', 'globe'], ['/analytics', 'Analytics', 'gauge'], ['/claude', 'Claude', 'spark'], ['/plan', 'Plan', 'coins'], ['/privacy', 'Data & privacy', 'shield']
 ];
-const Mark = () => <svg className="mark" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#29a5db" /><path d="M8 19v-5M14 19V9M20 19v-7" stroke="#fff" strokeWidth="3.2" strokeLinecap="round" /></svg>;
 
 function Side({ fold, close, who }: { fold: () => void; close: () => void; who: Who | null }) {
   const { path, api, seat, say } = useApp(), admin = path === '/admin' || path.startsWith('/admin/'), me = seat.me?.me, on = (p: string) => path === p ? { 'aria-current': 'page' as const } : {};
   const open = (to: string) => to === '/runs' ? /^\/(runs?|new)(\/|$)/.test(path) : /^\/admin\/(training|examples|versions?)/.test(path), ready = admin && me && !me.need;
   const nav = admin ? ready ? ADMIN_NAV.filter(n => !n[4] || can(me.role, n[4])) : [] : NAV;
   return <aside className="side" aria-label="Menu">
-    <div className="brand"><Link to={admin ? '/admin' : '/'} aria-label="Home"><Mark /></Link><button onClick={fold} aria-label="Collapse or expand the menu"><Icon n="panel" /></button></div>
+    <div className="brand"><Link to={admin ? '/admin' : '/'} aria-label="Home"><Logo /><Mark /></Link><button onClick={fold} aria-label="Collapse or expand the menu"><Icon n="panel" /></button></div>
     {!admin && <Products />}
     {admin ? <p className="zone"><Icon n="lock" /><span className="t">Админка</span></p> : <Link to="/new" className="search" onClick={close}><Icon n="plus" /><span className="t">New analysis</span></Link>}
     <nav className="nav" aria-label="Sections">{nav.map(([to, t, ic, sub]) => <div key={to}>
@@ -70,7 +70,7 @@ export function App({ api, path, go, href }: { api: Api; path: string; go: (to: 
   const ctx = useMemo(() => ({ api, path, go, href, say, seat: { me, error: lost, reload } }), [api, path, go, href, say, me, lost, reload]);
   return <Provider value={ctx}>
     <div className={`app${rail ? ' rail' : ''}${menu ? ' menu-open' : ''}`} onKeyDown={e => { if (e.key === 'Escape') setMenu(false); }}>
-      <div className="mobile"><button onClick={() => setMenu(true)} aria-label="Open the menu" aria-expanded={menu}><Icon n="menu" /></button><span>Upvertly</span></div>
+      <div className="mobile"><button onClick={() => setMenu(true)} aria-label="Open the menu" aria-expanded={menu}><Icon n="menu" /></button><Logo /></div>
       {menu && <button className="veil" aria-label="Close the menu" onClick={() => setMenu(false)} />}
       <Side fold={() => menu ? setMenu(false) : setRail(r => !r)} close={() => setMenu(false)} who={who} />
       <main className="main"><div className="scroll" ref={view} tabIndex={-1} id="view">{api.showcase && admin && <p className="demo-strip">Учебный пример: сайты, люди и оценки выдуманы</p>}<Route /></div></main>

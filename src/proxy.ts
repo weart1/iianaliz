@@ -4,7 +4,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 // Сервер отвечает только своему адресу и принимает изменения только со своих страниц.
 const HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', ...(process.env.APP_HOST ? process.env.APP_HOST.split(',').map(s => s.trim()) : [])]);
-const OPEN = /^\/(api|admin|landing|fonts|demo|mcp|\.well-known)(\/|$)|^\/[^/]+\.[a-z0-9]+$/;
+const OPEN = /^\/(api|admin|landing|brand|fonts|demo|mcp|\.well-known)(\/|$)|^\/[^/]+\.[a-z0-9]+$/;
 const CLAUDE = new Set(['https://claude.ai', 'https://claude.com']);
 const no = (error: string) => NextResponse.json({ error }, { status: 403 });
 
