@@ -46,7 +46,7 @@ const reasonOf = (e: unknown) => { const m = e instanceof Error ? e.message : St
 
 /** Единственное место, откуда уходят запросы к Claude. */
 export async function ask<T extends z.ZodType>(o: { section: Section; system: string; schema: T; content: (ReturnType<typeof shot> | ReturnType<typeof say>)[]; feedback?: Feedback }): Promise<{ raw: z.infer<T>; usage: Usage }> {
-  const p = PARAMS[o.section], runware = provider() === 'runware', wait = { maxRetries: 4, timeout: 180_000 };
+  const p = PARAMS[o.section], runware = provider() === 'runware', wait = { maxRetries: 4, timeout: 180_000, openTelemetry: { traces: { contentMode: 'content' as const } } };
   const client = new Anthropic(runware ? { ...wait, apiKey: null, authToken: process.env.RUNWARE_API_KEY, baseURL: process.env.RUNWARE_BASE_URL || 'https://api.runware.ai' } : wait);
   try {
   const res = await client.beta.messages.parse({

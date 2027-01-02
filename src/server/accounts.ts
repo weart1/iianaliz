@@ -9,6 +9,7 @@ import { sql, tx } from './db';
 import { note } from './journal';
 import { idsOf } from './products';
 import { createRun, getProfile } from './runs';
+import { track } from './track';
 import { PROJECT, SHOTS, seen } from './training';
 
 export const SESSION = 'upvertly_session', OAUTH = 'upvertly_oauth', NEXT = 'upvertly_next', PRODUCT = 'upvertly_product', DAYS = 30;
@@ -52,7 +53,7 @@ export async function holder(req: Request, run: string): Promise<string> {
 export async function homeOf(account: number | null, run: string): Promise<string> {
   const [r] = await sql<{ project_id: string }>('select r.project_id from runs r join projects p on p.id=r.project_id where r.id=$1 and p.account_id is not distinct from $2', [run, account]); return r?.project_id ?? '';
 }
-export async function whoami(req: Request): Promise<{ email: string | null; hosted: boolean }> { return { email: (await owner(req))?.email ?? null, hosted: hosted() }; }
+export async function whoami(req: Request): Promise<{ id: string | null; email: string | null; name: string | null; hosted: boolean }> { const a = await owner(req); return { id: a ? String(a.id) : null, email: a?.email ?? null, name: a?.name || null, hosted: hosted() }; }
 
 /** Снимок видят хозяин кабинета и проверяющие, если это кабинет владельца или клиент дал согласие. */
 export async function maySee(req: Request, run: string) {
@@ -80,6 +81,7 @@ export async function enter(p: Person) {
     await q('update accounts set last_at=now() where id=$1', [a.id]); return a;
   });
   const token = secret(); await sql('delete from account_sessions where expires_at < now()'); await sql(`insert into account_sessions(token,account_id,expires_at) values ($1,$2, now() + interval '${DAYS} days')`, [digest(token), a.id]);
+  await track(a.id, fresh ? 'account_created' : 'account_signed_in', { method: g ? (g.col === 'google_sub' ? 'google' : 'github') : 'email' });
   return { token, fresh, project: (await idsOf(a.id))[0] };
 }
 /** Если человек оставил ссылку на главной, разбор начинается сразу после входа. */
@@ -95,6 +97,7 @@ export async function removeAccount(req: Request) {
   const runs = await sql<{ id: string }>('select id from runs where project_id in (select id from projects where account_id=$1)', [a.id]);
   await sql('delete from login_links where email=$1', [a.email]); await sql('delete from accounts where id=$1', [a.id]);
   for (const r of runs) await rm(path.join(SHOTS, r.id), { recursive: true, force: true }); await note(null, 'Клиент удалил кабинет', `Анализов: ${runs.length}`);
+  await track(a.id, 'account_deleted', { analyses_count: runs.length });
 }
 
 // ---------- Письмо со ссылкой ----------

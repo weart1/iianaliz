@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import posthog from 'posthog-js';
 import type { Finding, Kind, Profile, Run } from '../engine/types';
 import { brief } from '../engine/brief';
 import { load, num } from '../engine/words';
@@ -69,7 +70,7 @@ export function Market() {
 /** Согласие на дообучение даёт и отзывает только хозяин кабинета. По умолчанию выключено. */
 export function Privacy() {
   const { api, say } = useApp(), q = useData(api.consent, 'consent'), [wait, setWait] = useState(false), d = q.data, who = useData(api.account, 'account').data;
-  const erase = async () => { if (!confirm('Delete your account with all analyses? This cannot be undone. If you have a paid plan, it stops right away.')) return; setWait(true); try { await api.removeAccount(); location.assign('/'); } catch (e) { say(e instanceof Error ? e.message : 'Not deleted'); setWait(false); } };
+  const erase = async () => { if (!confirm('Delete your account with all analyses? This cannot be undone. If you have a paid plan, it stops right away.')) return; setWait(true); try { await api.removeAccount(); posthog.reset(); location.assign('/'); } catch (e) { say(e instanceof Error ? e.message : 'Not deleted'); setWait(false); } };
   const flip = async () => { if (!d) return; if (d.allowed && !confirm('Withdraw your consent? All examples from your analyses are excluded from training right away.')) return; setWait(true); try { const r = await api.saveConsent(!d.allowed); q.set(() => r); say(r.allowed ? 'Consent given' : 'Consent withdrawn'); } catch (e) { say(e instanceof Error ? e.message : 'Not saved'); } setWait(false); };
   return <div className="wrap narrow"><h1 className="page-title">Data & privacy</h1>{q.error && <p className="err gap">{q.error}</p>}{d && <><section className="card pad gap"><div className="ph"><h2 className="h3" id="agree">Use my analyses to improve the product</h2><button className="switch" role="switch" aria-checked={d.allowed} aria-labelledby="agree" disabled={wait} onClick={() => void flip()}><i /></button></div>
     <p>If you turn this on, suggestions reviewed by our experts become training examples and the platform makes fewer mistakes. This covers all products in your account and past analyses.</p><ul className="notes plain"><li>An example contains the site address, the text and size of page elements, the country, the product and the experts’ rating.</li><li>We automatically hide emails and phone numbers found in page text.</li><li>The analysis works the same with or without your consent.</li><li>You can withdraw at any time. The examples are excluded right away and the versions that learned from them are flagged.</li></ul></section>

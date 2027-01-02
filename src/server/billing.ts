@@ -6,6 +6,7 @@ import { reportPaid, type Marks } from './ads';
 import { seal, unseal } from './analytics';
 import { sql, tx } from './db';
 import { note } from './journal';
+import { track } from './track';
 
 export type PaidPlan = Exclude<PlanId, 'free'>;
 /** on: оплата включена. sub: за что клиент платит сейчас. ends: подписка отменена и закончится в until. late: последний платёж не прошёл. */
@@ -66,17 +67,22 @@ const mine = (x: Stripe.Subscription) => { const it = x.items.data[0], p = it?.p
 /** Состояние всегда берём из самого Stripe, поэтому порядок и повторы уведомлений ни на что не влияют. */
 export async function sync(customer: string) {
   const all = (await stripe().subscriptions.list({ customer, status: 'all', limit: 100 })).data.flatMap(x => { const plan = mine(x); return plan && LIVE.has(x.status) ? [{ x, plan }] : []; }).sort((a, b) => PLANS[b.plan].price - PLANS[a.plan].price), best = all[0];
+  type Change = { id: number; event: string; props: Record<string, unknown> };
+  let change = undefined as Change | undefined;
   const paid = await tx(async q => {
+    change = undefined;
     const [a] = await q<Row>('select * from accounts where stripe_customer=$1 for update', [customer]); if (!a) return;
-    if (!best) { if (!a.stripe_sub) return; await q("update accounts set plan='free', stripe_sub=null, paid_plan=null, paid_status=null, paid_until=null, paid_ends=false where id=$1", [a.id]); await q('insert into journal(who,role,action,detail) values ($1,$2,$3,$4)', ['Stripe', 'Оплата', 'Подписка закончилась', `№${a.id}: ${a.paid_plan ? PLANS[a.paid_plan].name : ''}`]); return; }
+    if (!best) { if (!a.stripe_sub) return; change = { id: a.id, event: 'subscription_ended', props: { plan: a.paid_plan } }; await q("update accounts set plan='free', stripe_sub=null, paid_plan=null, paid_status=null, paid_until=null, paid_ends=false where id=$1", [a.id]); await q('insert into journal(who,role,action,detail) values ($1,$2,$3,$4)', ['Stripe', 'Оплата', 'Подписка закончилась', `№${a.id}: ${a.paid_plan ? PLANS[a.paid_plan].name : ''}`]); return; }
     const { x, plan } = best, end = x.items.data[0].current_period_end;
     await q(`update accounts set stripe_sub=$2, paid_plan=$3, paid_status=$4, paid_until=to_timestamp($5), paid_ends=$6${a.paid_plan === plan && a.stripe_sub ? '' : ', plan=$3'} where id=$1`, [a.id, x.id, plan, x.status, x.cancel_at ?? end, x.cancel_at_period_end || x.cancel_at !== null]);
+    if (a.paid_plan !== plan) change = { id: a.id, event: a.paid_plan ? 'subscription_changed' : 'subscription_started', props: { plan, previous_plan: a.paid_plan, price_usd: PLANS[plan].price, status: x.status } };
     if (a.paid_plan !== plan) await q('insert into journal(who,role,action,detail) values ($1,$2,$3,$4)', ['Stripe', 'Оплата', 'Оплачен тариф', `№${a.id}: ${PLANS[plan].name}`]);
     // Новая подписка, а не смена тарифа или продление. Метки стираются здесь же, поэтому событие уходит один раз.
     if (a.stripe_sub || !a.ad_marks || x.status !== 'active') return; await q('update accounts set ad_marks=null where id=$1', [a.id]);
     const pr = x.items.data[0].price; return { marks: a.ad_marks, sub: x.id, plan, amount: pr.unit_amount, currency: pr.currency };
   });
   if (paid) void reportPaid(paid.marks, paid);
+  const done = change as Change | undefined; if (done) await track(done.id, done.event, done.props);
 }
 /** Открыл страницу тарифа: сверяемся со Stripe, даже если уведомление потерялось. */
 export async function billing(account: number | null): Promise<Billing> {
@@ -104,7 +110,8 @@ export async function buy(account: number | null, plan: PaidPlan, site: string, 
     await sql('update accounts set ad_marks=$2 where id=$1', [a.id, marks && JSON.stringify(marks)]);
     // Вторая вкладка с оплатой не должна списать деньги ещё раз.
     for (const x of (await s.checkout.sessions.list({ customer, status: 'open', limit: 20 })).data) await s.checkout.sessions.expire(x.id);
-    const c = await s.checkout.sessions.create({ mode: 'subscription', customer, line_items: [{ price, quantity: 1 }], success_url: `${site}/plan?paid=1`, cancel_url: `${site}/plan`, metadata: { account: String(a.id) } }); return { url: c.url };
+    const c = await s.checkout.sessions.create({ mode: 'subscription', customer, line_items: [{ price, quantity: 1 }], success_url: `${site}/plan?paid=1`, cancel_url: `${site}/plan`, metadata: { account: String(a.id) } });
+    void track(a.id, 'checkout_started', { plan, price_usd: PLANS[plan].price }); return { url: c.url };
   });
 }
 export async function portal(account: number | null, site: string): Promise<{ url: string | null }> {

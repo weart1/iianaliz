@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { McpServer, createMcpHandler, type CallToolResult } from '@modelcontextprotocol/server';
+import { PostHog, instrument } from '@posthog/mcp';
 import { z } from 'zod';
 import { brief, marketLines } from '../engine/brief';
 import { PLANS } from '../engine/plans';
@@ -14,6 +15,11 @@ import { grab } from './grab';
 import { ProfileIn } from './http';
 import { cabinet, idsOf } from './products';
 import { SHOTS, createRun, decide, getProfile, getRun, listRuns, saveProfile } from './runs';
+
+// Один клиент PostHog на процесс. Без токена аналитика выключена, сервер всё равно запускается.
+const phToken = process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN?.trim(), phHost = process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim();
+const posthog = phToken ? new PostHog(phToken, { ...(phHost ? { host: phHost } : {}), enableExceptionAutocapture: true }) : null;
+if (!posthog) console.error('NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN variable required by PostHog is missing or un-configured, MCP tool calls will not be captured');
 
 const WAIT_MS = 40_000, ABOUT = `Upvertly analyzes landing pages, quizzes, funnels and ad creatives: it opens the live page, measures it, marks weak spots and suggests what to put there instead.
 
@@ -50,6 +56,8 @@ const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false 
 /** Инструменты одного кабинета. who: null это кабинет владельца платформы. */
 export function build(who: number | null, site: string) {
   const s = new McpServer({ name: 'upvertly', title: 'Upvertly', version: '1.0.0' }, { instructions: ABOUT });
+  // Каждый вызов инструмента уходит в PostHog как $mcp_tool_call. Человек это аккаунт с ключом, кабинет владельца платформы остаётся анонимным.
+  if (posthog) instrument(s, posthog, who === null ? {} : { identify: { distinctId: String(who) } });
   const pick = async (want?: string) => { await (who === null ? getProfile() : null); const ids = await idsOf(who); if (!want) { if (ids.length > 1) throw new UserError('There are several products. Call list_products and pass the product id'); return ids[0]; } if (!ids.includes(want)) throw new UserError('Product not found. Call list_products to see the ids'); return want; };
   const open = async (run: string) => { const r = await getRun(run, await homeOf(who, run)); if (!r) throw new UserError('Analysis not found. Call list_analyses to see the ids'); return r; };
   /** Ждём немного сами, чтобы Claude не спрашивал каждую секунду. */

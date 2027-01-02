@@ -10,7 +10,10 @@ import { trafficFor } from './analytics';
 import { runCreative, runPath } from './creatives';
 import { sql } from './db';
 import { note } from './journal';
+import { traced } from './llm-tracing';
+import { plog } from './ph-logs';
 import { refund, spend } from './products';
+import { trackIn } from './track';
 import { PROJECT, SHOTS, feedbackOf, liveBrain, saveSnap, shadow } from './training';
 
 export { SHOTS };
@@ -52,6 +55,7 @@ export async function createRun(input: RunInput, demo = false, p = PROJECT) {
   const id = randomBytes(8).toString('hex'), own = await getProfile(p); await spend(p, id, cost(input.steps, demo));
   const title = input.title.trim() || new URL(input.steps.find(s => s.url)!.url).hostname.replace(/^www\./, '');
   await sql('insert into runs(id,project_id,kind,device,title,steps,profile,demo,stage) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [id, p, input.kind, input.device, title, JSON.stringify(input.steps), JSON.stringify({ ...(demo ? DEMO_PROFILE : own), about: input.about?.trim() || undefined }), demo, 'Waiting in the queue']);
+  void trackIn(p, 'analysis_started', { kind: input.kind, device: input.device, steps_count: input.steps.length, pages_charged: cost(input.steps, demo), is_demo: demo });
   void work(); return id;
 }
 export const createDemo = (k: PageKind, p = PROJECT) => createRun(structuredClone(DEMOS[k]), true, p);
@@ -69,7 +73,8 @@ export async function removeRun(id: string, p = PROJECT) {
 }
 export async function decide(id: string, finding: string, status: Status, reason: string | null, p = PROJECT) {
   const run = await getRun(id, p); if (!run?.result?.findings.some(f => f.id === finding)) return false;
-  await sql('insert into decisions(run_id,finding_id,status,reason) values ($1,$2,$3,$4)', [id, finding, status, reason]); return true;
+  await sql('insert into decisions(run_id,finding_id,status,reason) values ($1,$2,$3,$4)', [id, finding, status, reason]);
+  void trackIn(p, 'finding_decided', { status, run_kind: run.kind, has_reason: !!reason }); return true;
 }
 
 /** После перезапуска сервера незаконченные разборы возвращаются в очередь. */
@@ -81,7 +86,7 @@ export async function work() {
   try {
     for (;;) {
       const [r] = await sql<Row>("update runs set state='running', stage=case when kind in ('creative','path') then 'Opening your creative' else 'Getting the browser ready' end where id=(select r.id from runs r join projects p on p.id=r.project_id left join accounts a on a.id=p.account_id where r.state='queued' order by coalesce(a.plan='elite',false) desc, r.created_at limit 1 for update of r skip locked) returning *");
-      if (!r) break; const dir = path.join(SHOTS, r.id); let timer: NodeJS.Timeout | undefined;
+      if (!r) break; const dir = path.join(SHOTS, r.id), started = Date.now(); let timer: NodeJS.Timeout | undefined;
       try {
         if (!files(r.kind)) await rm(dir, { recursive: true, force: true });
         const brain = await liveBrain(); await sql('update runs set version=$2 where id=$1', [r.id, brain.version]);
@@ -89,13 +94,17 @@ export async function work() {
         const stage = (s: string) => sql("update runs set stage=$2 where id=$1 and state='running'", [r.id, s]), kind = r.kind;
         const feedback = r.demo ? [] : await feedbackOf(r.project_id);
         const traffic = r.demo || kind === 'creative' ? null : await trafficFor(r.project_id, r.steps.map(s => s.url), r.device);
-        const result = await Promise.race([kind === 'creative' ? runCreative(dir, r.creative!, r.profile, r.demo, stage, feedback) : kind === 'path' ? runPath(dir, r.creative!, { url: r.steps[0].url, device: r.device, title: r.title }, r.profile, r.demo, { feedback, traffic, signal: stop.signal, brain, onStage: stage }) : analyze({ kind, device: r.device, title: r.title, steps: kind === 'funnel' ? fill(r.steps, traffic) : r.steps }, r.profile, { dir, feedback, traffic, signal: stop.signal, brain, onSnap: s => stop.signal.aborted ? undefined : saveSnap(r.id, s), onStage: stage }), late]);
+        const result = await traced(r.project_id, r.id, kind, () => Promise.race([kind === 'creative' ? runCreative(dir, r.creative!, r.profile, r.demo, stage, feedback) : kind === 'path' ? runPath(dir, r.creative!, { url: r.steps[0].url, device: r.device, title: r.title }, r.profile, r.demo, { feedback, traffic, signal: stop.signal, brain, onStage: stage }) : analyze({ kind, device: r.device, title: r.title, steps: kind === 'funnel' ? fill(r.steps, traffic) : r.steps }, r.profile, { dir, feedback, traffic, signal: stop.signal, brain, onSnap: s => stop.signal.aborted ? undefined : saveSnap(r.id, s), onStage: stage }), late]));
         await sql("update runs set state='done', stage='', result=$2, finished_at=now() where id=$1", [r.id, JSON.stringify(result)]);
         if (result.usage) await sql("insert into usage(what,version,input,output,usd,account_id) values ('run',$1,$2,$3,$4,(select account_id from projects where id=$5))", [brain.version, result.usage.input, result.usage.output, result.usage.usd, r.project_id]);
+        plog('info', 'analysis completed', { run_id: r.id, kind, is_demo: r.demo, findings_count: result.findings.length, duration_seconds: Math.round((Date.now() - started) / 1000) });
+        void trackIn(r.project_id, 'analysis_completed', { kind, device: r.device, is_demo: r.demo, steps_count: r.steps.length, findings_count: result.findings.length, duration_seconds: Math.round((Date.now() - started) / 1000) });
         if (!files(kind)) await shadow(r.id).catch(e => console.error('Пробная версия не посчиталась:', e));
       } catch (e) {
         if (!(e instanceof UserError)) console.error('Разбор не удался:', e);
         await sql("update runs set state='failed', stage='', error=$2, finished_at=now() where id=$1", [r.id, e instanceof UserError ? e.message : 'Something went wrong on our side. Please run the analysis again']); await refund(r.id);
+        plog(e instanceof UserError ? 'warn' : 'error', 'analysis failed', { run_id: r.id, kind: r.kind, is_demo: r.demo, is_user_error: e instanceof UserError });
+        void trackIn(r.project_id, 'analysis_failed', { kind: r.kind, device: r.device, is_demo: r.demo, is_user_error: e instanceof UserError });
       } finally { clearTimeout(timer); }
       if (!(await sql('select 1 from runs where id=$1', [r.id])).length) await rm(dir, { recursive: true, force: true });
     }
