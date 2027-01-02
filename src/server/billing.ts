@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import Stripe from 'stripe';
 import { PLANS, type PlanId } from '../engine/plans';
 import { UserError } from '../engine/safety';
+import { reportPaid, type Marks } from './ads';
 import { seal, unseal } from './analytics';
 import { sql, tx } from './db';
 import { note } from './journal';
@@ -9,7 +10,7 @@ import { note } from './journal';
 export type PaidPlan = Exclude<PlanId, 'free'>;
 /** on: оплата включена. sub: за что клиент платит сейчас. ends: подписка отменена и закончится в until. late: последний платёж не прошёл. */
 export type Billing = { on: boolean; sub: { plan: PaidPlan; until: string | null; ends: boolean; late: boolean } | null };
-type Row = { id: number; email: string; stripe_customer: string | null; stripe_sub: string | null; paid_plan: PaidPlan | null; paid_status: string | null; paid_until: Date | null; paid_ends: boolean };
+type Row = { id: number; email: string; stripe_customer: string | null; stripe_sub: string | null; paid_plan: PaidPlan | null; paid_status: string | null; paid_until: Date | null; paid_ends: boolean; ad_marks: Marks | null };
 
 export const billingOn = () => !!(process.env.STRIPE_SECRET_KEY && process.env.APP_HOST);
 const stripe = () => new Stripe(process.env.STRIPE_SECRET_KEY!, { httpClient: Stripe.createFetchHttpClient(), timeout: 20_000, maxNetworkRetries: 2 });
@@ -65,13 +66,17 @@ const mine = (x: Stripe.Subscription) => { const it = x.items.data[0], p = it?.p
 /** Состояние всегда берём из самого Stripe, поэтому порядок и повторы уведомлений ни на что не влияют. */
 export async function sync(customer: string) {
   const all = (await stripe().subscriptions.list({ customer, status: 'all', limit: 100 })).data.flatMap(x => { const plan = mine(x); return plan && LIVE.has(x.status) ? [{ x, plan }] : []; }).sort((a, b) => PLANS[b.plan].price - PLANS[a.plan].price), best = all[0];
-  await tx(async q => {
+  const paid = await tx(async q => {
     const [a] = await q<Row>('select * from accounts where stripe_customer=$1 for update', [customer]); if (!a) return;
     if (!best) { if (!a.stripe_sub) return; await q("update accounts set plan='free', stripe_sub=null, paid_plan=null, paid_status=null, paid_until=null, paid_ends=false where id=$1", [a.id]); await q('insert into journal(who,role,action,detail) values ($1,$2,$3,$4)', ['Stripe', 'Оплата', 'Подписка закончилась', `№${a.id}: ${a.paid_plan ? PLANS[a.paid_plan].name : ''}`]); return; }
     const { x, plan } = best, end = x.items.data[0].current_period_end;
     await q(`update accounts set stripe_sub=$2, paid_plan=$3, paid_status=$4, paid_until=to_timestamp($5), paid_ends=$6${a.paid_plan === plan && a.stripe_sub ? '' : ', plan=$3'} where id=$1`, [a.id, x.id, plan, x.status, x.cancel_at ?? end, x.cancel_at_period_end || x.cancel_at !== null]);
     if (a.paid_plan !== plan) await q('insert into journal(who,role,action,detail) values ($1,$2,$3,$4)', ['Stripe', 'Оплата', 'Оплачен тариф', `№${a.id}: ${PLANS[plan].name}`]);
+    // Новая подписка, а не смена тарифа или продление. Метки стираются здесь же, поэтому событие уходит один раз.
+    if (a.stripe_sub || !a.ad_marks || x.status !== 'active') return; await q('update accounts set ad_marks=null where id=$1', [a.id]);
+    const pr = x.items.data[0].price; return { marks: a.ad_marks, sub: x.id, plan, amount: pr.unit_amount, currency: pr.currency };
   });
+  if (paid) void reportPaid(paid.marks, paid);
 }
 /** Открыл страницу тарифа: сверяемся со Stripe, даже если уведомление потерялось. */
 export async function billing(account: number | null): Promise<Billing> {
@@ -85,7 +90,7 @@ async function customerOf(s: Stripe, a: Row) {
   await sql('update accounts set stripe_customer=$2 where id=$1', [a.id, c.id]); return c.id;
 }
 /** Первая покупка ведёт на страницу Stripe. Если подписка уже есть, тариф меняется на месте с пересчётом за остаток месяца. */
-export async function buy(account: number | null, plan: PaidPlan, site: string): Promise<{ url: string | null }> {
+export async function buy(account: number | null, plan: PaidPlan, site: string, marks: Marks | null = null): Promise<{ url: string | null }> {
   if (account === null || !billingOn()) throw new UserError('Payments are not open yet'); const s = stripe();
   return tried(async () => {
     const a = await rowOf(account), customer = await customerOf(s, a); await ensureHook(s, site);
@@ -96,6 +101,7 @@ export async function buy(account: number | null, plan: PaidPlan, site: string):
       if (mine(sub) !== plan) await s.subscriptions.update(sub.id, { items: [{ id: sub.items.data[0].id, price }], proration_behavior: 'always_invoice', payment_behavior: 'error_if_incomplete' });
       await sync(customer); return { url: null };
     }
+    await sql('update accounts set ad_marks=$2 where id=$1', [a.id, marks && JSON.stringify(marks)]);
     // Вторая вкладка с оплатой не должна списать деньги ещё раз.
     for (const x of (await s.checkout.sessions.list({ customer, status: 'open', limit: 20 })).data) await s.checkout.sessions.expire(x.id);
     const c = await s.checkout.sessions.create({ mode: 'subscription', customer, line_items: [{ price, quantity: 1 }], success_url: `${site}/plan?paid=1`, cancel_url: `${site}/plan`, metadata: { account: String(a.id) } }); return { url: c.url };

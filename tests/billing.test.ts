@@ -6,10 +6,12 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 
 // Вместо Stripe отвечает маленькая подделка: помнит клиентов, подписки и всё, что у неё попросили.
 type Sub = { id: string; customer: string; status: string; cancel_at: number | null; cancel_at_period_end: boolean; items: { data: { id: string; current_period_end: number; price: { product: string; unit_amount?: number } }[] } };
+const ads: Record<string, unknown>[] = [];
 let dir = '', bill: typeof import('../src/server/billing'), sql: typeof import('../src/server/db').sql, acc: typeof import('../src/server/accounts'), me = 0, token = '', down = false, decline = false, bought = '', own: Record<string, number> | null = null;
 const calls: string[] = [], subs: Sub[] = [], prices: Record<string, string>[] = [], open: string[] = [], END = 1_900_000_000, SITE = 'https://app.example', WH = 'whsec_test';
 const add = (id: string, plan: string, over: Partial<Sub> = {}) => subs.push({ id, customer: 'cus_1', status: 'active', cancel_at: null, cancel_at_period_end: false, items: { data: [{ id: `si_${id}`, current_period_end: END, price: { product: plan } }] }, ...over });
 const fake = async (u: string | URL, o: RequestInit = {}) => {
+  if (String(u).includes('bzr.openai.com')) { const d = JSON.parse(String(o.body)); ads.push({ ...d.events[0], test: d.validate_only }); return Response.json({}); }
   const url = new URL(u), m = o.method ?? 'GET', at = url.pathname.slice(4), b = Object.fromEntries(new URLSearchParams(String(o.body ?? ''))); calls.push(`${m} ${at}`); const ok = (d: unknown, status = 200) => Response.json(d, { status }), no = (code: string, type = 'invalid_request_error', status = 400) => ok({ error: { type, code, message: code } }, status);
   if (down) return no('api_error', 'api_error', 400); if (at === 'customers' && m === 'POST') return ok({ id: 'cus_1' }); if (at === 'customers/cus_1') { if (m === 'DELETE') { subs.length = 0; return ok({ id: 'cus_1', deleted: true }); } return ok({ id: 'cus_1' }); }
   if (at === 'webhook_endpoints') return ok({ id: 'we_1', secret: WH }); if (at === 'products') return ok({ id: b.id }); if (at === 'prices') { if (m === 'GET') return ok({ data: prices.filter(p => p.lookup_key === url.searchParams.get('lookup_keys[0]')) }); const p = { ...b, id: `price_${b.product}` }; prices.push(p); return ok(p); }
@@ -36,6 +38,13 @@ it('берём цены владельца по сумме, даже если п
   own = { price_1UtUDo3PkvihUffz8YpDHF40: 24900, price_1UtUEe3PkvihUffzEVLsZola: 4900, price_1UtUFC3PkvihUffzPzfTdJJw: 2900 }; const n = prices.length;
   await bill.buy(me, 'starter', SITE); expect(bought).toBe('price_1UtUFC3PkvihUffzPzfTdJJw'); await bill.buy(me, 'elite', SITE); expect(bought).toBe('price_1UtUDo3PkvihUffz8YpDHF40'); expect(prices).toHaveLength(n); own = null;
   add('sub_0', 'prod_VvKvyz8mppXnTZ'); subs[0].items.data[0].price.unit_amount = 2900; await ping(); expect(await plan()).toBe('starter'); subs.length = 0; await ping(); expect(await plan()).toBe('free');
+});
+it('об оплате сообщаем рекламе один раз и только с согласия', async () => {
+  process.env.OPENAI_ADS_KEY = 'k'; const pay = (id: string) => { add(id, 'upvertly_pro'); Object.assign(subs[0].items.data[0].price, { unit_amount: 4900, currency: 'usd' }); }, end = async () => { subs.length = 0; await ping(); };
+  await bill.buy(me, 'pro', SITE, { oppref: 'abc', obref: 'br' }); await ping(); expect(ads).toEqual([]); pay('sub_a'); await ping(); await ping(); await bill.billing(me);
+  expect(ads).toEqual([{ id: 'sub_a', type: 'subscription_created', timestamp_ms: expect.any(Number), oppref: 'abc', source_url: 'https://app.example/plan', action_source: 'web', user: { obref: 'br' }, data: { type: 'plan_enrollment', plan_id: 'pro', amount: 4900, currency: 'USD' }, test: true }]);
+  await bill.buy(me, 'elite', SITE, { oppref: 'abc' }); expect(ads).toHaveLength(1); await end(); await bill.buy(me, 'pro', SITE, null); pay('sub_b'); await ping(); expect(ads).toHaveLength(1); await end();
+  process.env.STRIPE_SECRET_KEY = 'sk_live_x'; await bill.buy(me, 'pro', SITE, {}); pay('sub_c'); await bill.billing(me); expect(ads[1]).toMatchObject({ id: 'sub_c', test: false }); subs.length = 0; await bill.billing(me); process.env.STRIPE_SECRET_KEY = 'sk_test_x'; delete process.env.OPENAI_ADS_KEY;
 });
 it('уведомление без верной подписи ничего не меняет', async () => { add('sub_1', 'upvertly_pro'); expect(await ping('whsec_чужой')).toBe(400); expect(await bill.hook('{}', null, SITE)).toBe(400); expect(await plan()).toBe('free'); expect(await ping()).toBe(200); expect(await plan()).toBe('pro'); });
 it('тариф меняется без второй подписки, отказ карты его не меняет', async () => {
