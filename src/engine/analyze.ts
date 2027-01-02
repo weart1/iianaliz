@@ -61,7 +61,7 @@ async function pages(live: Live, input: RunInput, job: Job): Promise<Result> {
   for (const [n, s] of input.steps.entries()) {
     if (!s.url.trim()) { screens.push({ n, title: s.title || `Step ${n + 1}`, url: '', file: '', w: 0, h: 0, view: 0, visits: s.visits, role: 'step' }); prev = null; continue; }
     const label = input.kind === 'funnel' ? `Step ${n + 1} of ${input.steps.length}: ` : ''; const url = parseUrl(s.url).href;
-    await stage(`${label}opening the page`); await live.open(url); const scan = await live.scan(), pic = await live.whole(`screen-${n}.webp`);
+    await stage(`${label}opening the page`); await live.open(url); const scan = await live.scan(), pic = await live.whole(`screen-${n}.webp`); await live.verify(scan);
     screens.push({ n, title: s.title || scan.title || url, url, ...pic, view: scan.view, visits: s.visits, role: 'step' });
     if (scan.h > 8000) notes.push(`The page “${s.title || scan.title}” is very long: we analyzed the first 8,000 pixels.`);
     await stage(`${label}looking for problems`);
@@ -104,7 +104,7 @@ export function remap(d: Draft, was: Step, now: Step): Draft | null {
 async function quiz(live: Live, input: RunInput, job: Job): Promise<Result> {
   const { profile, stage, brain: { tune } } = job, url = parseUrl(input.steps[0].url).href, steps: Step[] = [], screens: Screen[] = [], items: Item[] = [], common: Check[] = [];
   await walk(live, url, async (s, i) => {
-    await stage(`Going through the quiz: screen ${i + 1}`); steps.push(s); await job.snap({ n: i, page: 'quiz', ...s }); const pic = await live.whole(`screen-${i}.webp`), q = steps.filter(x => x.role === 'question').length;
+    await stage(`Going through the quiz: screen ${i + 1}`); steps.push(s); const pic = await live.whole(`screen-${i}.webp`); await live.verify(s.scan); await job.snap({ n: i, page: 'quiz', ...s }); const q = steps.filter(x => x.role === 'question').length;
     screens.push({ n: i, title: { start: 'Start', question: `Question ${q}`, contact: 'Contacts', result: 'Result' }[s.role], url, ...pic, view: s.scan.view, visits: null, role: s.role });
     const r = runRules({ scan: s.scan, profile, device: input.device, page: 'quiz', tune }, items.map(x => x.draft.rule)); r.drafts.forEach(draft => items.push({ at: i, draft }));
     for (const c of r.checks) { const old = common.find(x => x.rule === c.rule); if (old) old.ok &&= c.ok; else common.push(c); }

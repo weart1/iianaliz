@@ -6,8 +6,18 @@ window.__an = (() => {
   const idOf = (el, p) => { if (!ids.has(el)) { const id = p + (++seq); ids.set(el, id); byId.set(id, el); } return ids.get(el); };
   const box = el => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left + scrollX), y: Math.round(r.top + scrollY), w: Math.round(r.width), h: Math.round(r.height) }; };
   const clean = s => (s || '').replace(/\s+/g, ' ').trim();
+  // Середина элемента обрезана родителем: так прячут соседние слайды карусели и хвосты встроенных демонстраций.
+  const cut = (el, r) => {
+    const x = r.left + r.width / 2, y = r.top + r.height / 2; if (getComputedStyle(el).position === 'fixed') return false;
+    for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+      const s = getComputedStyle(n); if (s.position === 'fixed') return false; if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+      const c = n.getBoundingClientRect(); if (s.overflowX !== 'visible' && (x < c.left || x > c.right) || ['hidden', 'clip'].includes(s.overflowY) && (y < c.top || y > c.bottom)) return true;
+    }
+    return false;
+  };
   const shown = el => {
-    const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2 || r.right <= 0 || r.left >= innerWidth) return false;
+    const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2 || r.right <= 0 || r.left >= innerWidth || r.bottom + scrollY <= 0) return false;
+    if (cut(el, r)) return false;
     return el.checkVisibility ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : getComputedStyle(el).visibility !== 'hidden';
   };
 
@@ -35,10 +45,17 @@ window.__an = (() => {
   const ACTION = 'button,a[href],input[type=submit],input[type=button],[role=button]';
   const isButton = el => {
     if (!el.matches('a')) return true;
+    // Карточка товара или отзыва целиком бывает ссылкой, но это не кнопка.
+    if (clean(el.innerText).length > 70) return false;
     const s = getComputedStyle(el), r = el.getBoundingClientRect();
     return s.display !== 'inline' && r.height >= 28 && (rgba(s.backgroundColor)[3] > .1 || parseFloat(s.borderTopWidth) > 0 || s.backgroundImage !== 'none');
   };
 
+  // Меню, шапка и подвал. Бывает, что в <header> лежит весь первый экран с заголовком и кнопкой: это уже не меню.
+  const inNav = el => {
+    for (let n = el.parentElement; n; n = n.parentElement) if (n.matches('footer') || n.matches('nav,header') && !n.querySelector('h1') && n.offsetHeight < innerHeight * .5) return true;
+    return false;
+  };
   // Вкладки, переключатели и кнопки внутри примеров кода это не призывы к действию.
   const control = el => el.matches('[role=tab],[role=switch],[role=menuitem],[aria-haspopup]') || !!el.closest('[role=tablist],[role=menu],[role=toolbar],pre,code');
   // Текст, который видит человек: подпись для программ чтения с экрана у кнопки-значка не считается.
@@ -48,6 +65,8 @@ window.__an = (() => {
     return out;
   };
   const seen = el => el.matches('input') ? clean(el.value) : clean(visible(el).map(v => v[1]).join(''));
+  // Заголовок часто написан дважды: для глаз и для программ чтения с экрана. Берём то, что видно.
+  const said = el => { const all = clean(el.innerText), eye = seen(el), n = s => s.replace(/\s/g, '').length; return n(eye) && n(eye) < n(all) * .9 ? clean(visible(el).map(v => v[1]).join(' ')) : all; };
   // Чей это цвет: у кнопки <a><span>Купить</span></a> текст красит span, а не сама кнопка. Берём элемент, где больше всего букв.
   const ink = el => { const sum = new Map(); if (!el.matches('input,select,textarea,img')) for (const [p, t] of visible(el)) sum.set(p, (sum.get(p) || 0) + clean(t).length); return [...sum].sort((a, b) => b[1] - a[1])[0]?.[0] ?? el; };
   function blocks() {
@@ -80,13 +99,13 @@ window.__an = (() => {
       if (els.some(e => e.id === ids.get(el))) return;
       const s = getComputedStyle(el), t = ink(el), f = getComputedStyle(t), c = colors(t); let fixed = false; for (let n = el; n; n = n.parentElement) if (getComputedStyle(n).position === 'fixed') { fixed = true; break; }
       const lab = el.labels && el.labels[0] ? clean(el.labels[0].textContent) : '';
-      els.push({ id: idOf(el, 'e'), block: blockOf(el), tag: el.tagName.toLowerCase(), role, text: clean(role === 'input' ? lab || el.placeholder || el.getAttribute('aria-label') : role === 'image' ? el.alt : el.matches('input') ? el.value : el.innerText).slice(0, 900),
+      els.push({ id: idOf(el, 'e'), block: blockOf(el), tag: el.tagName.toLowerCase(), role, text: clean(role === 'input' ? lab || el.placeholder || el.getAttribute('aria-label') : role === 'image' ? el.alt : el.matches('input') ? el.value : el.matches('h1,h2,h3') ? said(el) : el.innerText).slice(0, 900),
         ...box(el), size: Math.round(parseFloat(f.fontSize) * 10) / 10, weight: +f.fontWeight || 400, contrast: c.contrast, color: c.color, bg: c.bg,
         filled: rgba(s.backgroundColor)[3] > .5 && colors(el).bg !== colors(el.parentElement || el).bg, type: el.type || '', name: el.name || el.id || '', required: !!el.required,
-        form: el.closest('form') ? idOf(el.closest('form'), 'f') : '', nav: !!el.closest('nav,header,footer'), fixed });
+        form: el.closest('form') ? idOf(el.closest('form'), 'f') : '', nav: inNav(el), fixed });
     };
     document.querySelectorAll('h1,h2,h3').forEach(e => shown(e) && clean(e.innerText) && add(e, e.matches('h1') ? 'h1' : 'heading'));
-    document.querySelectorAll(ACTION).forEach(e => shown(e) && isButton(e) && !control(e) && seen(e) && add(e, 'action'));
+    document.querySelectorAll(ACTION).forEach(e => shown(e) && isButton(e) && !control(e) && seen(e) && !/^skip to /i.test(seen(e)) && add(e, 'action'));
     document.querySelectorAll('input:not([type=hidden],[type=submit],[type=button]),select,textarea').forEach(e => shown(e) && add(e, 'input'));
     document.querySelectorAll('img').forEach(e => shown(e) && e.offsetWidth > 60 && add(e, 'image'));
     document.querySelectorAll('body *').forEach(e => {

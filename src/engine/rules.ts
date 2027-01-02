@@ -20,8 +20,9 @@ export type Limit = { name: string; unit: string; value: number; min: number; ma
 type Rule = { id: string; name: string; weight: number; on: Page[]; limit?: Limit; run: (c: Ctx) => Omit<Draft, 'rule'> | null };
 
 const VAGUE = /^(next|continue|отправить|подробнее|узнать больше|читать далее|далее|жми|нажмите|кликните|ок|ok|submit|send|click here|learn more|read more|more|wyślij|więcej|dowiedz się więcej)[.!]?$/i;
+const MORE = /подробнее|узнать больше|читать далее|learn more|read more|^more|więcej/i;
 const MONEY = /\d[\d\s.,]*\s?(₽|руб|\$|€|£|zł|₴|₸|eur|usd|pln|byn)|(\$|€|£)\s?\d/i;
-const TRUST = /отзыв|рейтинг|гаранти|возврат денег|вернём деньги|★|review|rating|guarantee|money back|opini|gwarancj/i;
+const TRUST = /отзыв|рейтинг|гаранти|возврат денег|вернём деньги|★|review|rating|guarantee|money back|opini|gwarancj|testimonial|trusted by|risk.free|\d[\d.,]*\s*(\+|k\b|m\b|million|billion)?\+?\s*(happy |registered |active )?(customers|users|people|members|businesses|teams|organizations|learners)/i;
 // Бесплатному товару цена не нужна. Бесплатная доставка или пробный урок сюда не относятся.
 const FREE = /бесплатн[а-яё]*(?![а-яё]|\s+(доставк|возврат|пробн|консультац|урок|замер))|(?<![a-z])free(?![a-z]|[\s-]+(shipping|delivery|returns?|trial|consultation|quote|sample))|open[\s-]source|darmow[a-ząęó]*(?![a-ząęó]|\s+(dostaw|wysył|zwrot|próbn|konsultac|lekcj))/i;
 const SEARCH = /поиск|найти|search|szukaj|^(q|s|query)$/i;
@@ -91,7 +92,7 @@ export const RULES: Rule[] = [
   } },
 
   { id: 'one-action', name: 'One main action per screen', weight: 2, on: ['landing', 'product', 'cart'], limit: { name: 'Сколько кнопок рядом уже много', unit: 'кнопок', value: 3, min: 2, max: 6, step: 1 }, run: c => {
-    const groups = new Map<string, El[]>(); actions(c).filter(a => a.h >= 28).forEach(a => { if (!c.scan.els.some(e => e.role === 'input' && e.form && e.form === a.form)) groups.set(a.block, [...(groups.get(a.block) ?? []), a]); });
+    const groups = new Map<string, El[]>(); actions(c).filter(a => a.h >= 28 && a.h <= 120 && a.x >= 0 && a.x + a.w <= c.scan.w + 1).forEach(a => { if (!c.scan.els.some(e => e.role === 'input' && e.form && e.form === a.form)) groups.set(a.block, [...(groups.get(a.block) ?? []), a]); });
     for (const g of groups.values()) {
       const near = g.filter(a => Math.abs(a.y - g[0].y) < 320), names = new Set(near.map(a => a.text)); if (names.size < lim(c, 'one-action') || names.size > 6) continue;
       const keep = near.find(a => a.filled && !VAGUE.test(a.text)) ?? near[0], rest = near.filter(a => a !== keep);
@@ -102,7 +103,10 @@ export const RULES: Rule[] = [
   } },
 
   { id: 'button-text', name: 'Buttons say what happens next', weight: 2, on: ['landing', 'product', 'cart', 'checkout'], run: c => {
-    const a = actions(c).filter(a => VAGUE.test(a.text)).sort((x, y) => +y.filled - +x.filled || +!!y.form - +!!x.form)[0]; if (!a) return null; const text = buttonText(c, a);
+    const a = actions(c).filter(a => VAGUE.test(a.text)).sort((x, y) => +y.filled - +x.filled || +!!y.form - +!!x.form)[0]; if (!a) return null; const near = main(c).filter(e => e.role === 'heading' && e.block === a.block && e.y < a.y).pop()?.text;
+    // Куда ведёт «Learn more», знает только хозяин страницы, поэтому готовую надпись не выдумываем.
+    if (MORE.test(a.text) && !a.form) return { certainty: 'inference', level: 'low', title: 'The button doesn’t say what people get', remove: quote(a.text), replace: 'Name what opens after the click' + (near ? `, in the words of the heading above it: ${quote(near, 60)}` : ''), why: 'People skim the buttons first. The same “learn more” under every block gives them no reason to click this one.', evidence: [['Button text', a.text], ['Buttons like this', String(actions(c).filter(x => MORE.test(x.text)).length)]], targets: [a.id], patch: [] };
+    const text = buttonText(c, a);
     return { certainty: 'inference', level: a.form ? 'high' : 'medium', title: 'The button doesn’t say what people get', remove: quote(a.text), replace: quote(text), why: 'The label describes a chore, not a result. Name what people get after the click.', evidence: [['Button text', a.text]], targets: [a.id], patch: [{ op: 'text', el: a.id, value: text }] };
   } },
 
@@ -175,7 +179,7 @@ export const RULES: Rule[] = [
     const worth = (e: El) => (need(e) / (e.contrast ?? 21) - 1) * 4 + (e.role === 'action' ? 1 : 0) + (MONEY.test(e.text) ? 2 : 0) + (e.nav ? -3 : 0), top = [...bad].sort((a, b) => worth(b) - worth(a))[0];
     const group = bad.filter(e => e.block === top.block && Math.abs(e.y - top.y) < 560).slice(0, 14);
     const fix = (e: El): Op => ({ op: 'style', el: e.id, css: e.role === 'action' && e.filled ? (lightBg(e.bg) ? { color: '#111111' } : { color: '#ffffff', 'background-color': '#1d1d1d' }) : { color: lightBg(e.bg) ? '#2b2b2b' : '#ffffff' } });
-    return { certainty: 'fact', level: (top.role === 'action' || MONEY.test(top.text)) && (top.contrast ?? 21) < 3 ? 'high' : 'medium', title: top.role === 'action' ? 'The button text is hard to read' : (top.contrast ?? 21) < 2 ? 'Important text is almost invisible' : 'Pale text is hard to read', remove: `The pale color ${top.color} on ${top.bg}`, replace: `${lightBg(top.bg) ? 'Dark' : 'Light'} text with a contrast of at least ${num(need(top), 1)}`, why: 'In sunlight or on an old phone this text disappears. People miss the terms or think you are hiding them.', evidence: [['Contrast', num(top.contrast ?? 0, 1)], ['Standard', `at least ${num(need(top), 1)}`], ['Places like this', String(bad.length)]], source: SRC.contrast, targets: group.map(e => e.id), patch: group.map(fix) };
+    return { certainty: 'fact', level: top.nav ? 'low' : (top.role === 'action' || MONEY.test(top.text)) && (top.contrast ?? 21) < 3 ? 'high' : 'medium', title: top.nav ? 'Menu or footer text is hard to read' : top.role === 'action' ? 'The button text is hard to read' : (top.contrast ?? 21) < 2 ? 'Important text is almost invisible' : 'Pale text is hard to read', remove: `The pale color ${top.color} on ${top.bg}`, replace: `${lightBg(top.bg) ? 'Dark' : 'Light'} text with a contrast of at least ${num(need(top), 1)}`, why: 'In sunlight or on an old phone this text disappears. People miss the terms or think you are hiding them.', evidence: [['Contrast', num(top.contrast ?? 0, 1)], ['Standard', `at least ${num(need(top), 1)}`], ['Places like this', String(bad.length)]], source: SRC.contrast, targets: group.map(e => e.id), patch: group.map(fix) };
   } },
 
   { id: 'tap', name: 'Buttons are easy to tap', weight: 1, on: ['landing', 'product', 'cart', 'checkout', 'quiz'], limit: { name: 'Самая низкая удобная кнопка', unit: 'px', value: 40, min: 24, max: 48, step: 2 }, run: c => {
@@ -228,8 +232,8 @@ export function runRules(c: Ctx, skip: string[] = []): { drafts: Draft[]; checks
 
 export function pageOf(s: Scan, first: boolean): Page {
   const t = `${s.title} ${s.els.filter(e => e.role === 'h1').map(e => e.text).join(' ')}`;
-  if (/корзин|cart|basket|koszyk/i.test(t)) return 'cart';
-  if (/оформлен|checkout|оплат|zamówieni|płatno/i.test(t) || s.els.some(e => /адрес|address|индекс|zip|card.?number|номер карты/i.test(e.name + e.text) && e.role === 'input')) return 'checkout';
+  if (/корзин|\bcart\b|\bbasket\b|koszyk/i.test(t)) return 'cart';
+  if (/оформлен|checkout|оплат|zamówieni|płatno/i.test(t) || s.els.some(e => e.role === 'input' && e.type !== 'email' && /адрес|(?<!mail.?)address|индекс|\bzip\b|card.?number|номер карты/i.test(`${e.name} ${e.text}`))) return 'checkout';
   return first ? 'landing' : 'product';
 }
 

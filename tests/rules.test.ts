@@ -5,7 +5,7 @@ import { quizRules, type Step } from '../src/engine/quiz';
 import { drops, gain, worstStep } from '../src/engine/funnel';
 import { vet } from '../src/engine/ai';
 import { remap } from '../src/engine/analyze';
-import { cash, topicOf, twin } from '../src/engine/words';
+import { cash, langOf, topicOf, twin } from '../src/engine/words';
 import { plural } from '../src/ui/ru';
 import { allowed, openIp, parseUrl } from '../src/engine/safety';
 import { DEMO_PROFILE as DEMO } from '../src/engine/demo';
@@ -104,3 +104,7 @@ describe('адреса', () => {
 });
 it('склоняет числа', () => expect([1, 2, 5, 11, 21, 112].map(n => plural(n, 'поле', 'поля', 'полей'))).toEqual(['1 поле', '2 поля', '5 полей', '11 полей', '21 поле', '112 полей']));
 it('ставит знак валюты там, где его ждут', () => expect([cash(24, '$'), cash(1249.5, '€'), cash(89, 'zł'), cash(20, 'CA$'), cash(5, 'SEK')]).toEqual(['$24', '€1,249.50', '89 zł', 'CA$20', '5 SEK']));
+it('одно русское слово в меню языков не делает страницу русской, а почта в подвале не оформление заказа', () => {
+  expect(langOf(page([el({ text: 'Learn a language for free with short lessons every day' }), el({ text: 'Русский' })]))).toBe('en');
+  expect(pageOf(page([el({ role: 'input', type: 'email', text: 'Email address' })]), true)).toBe('landing');
+});

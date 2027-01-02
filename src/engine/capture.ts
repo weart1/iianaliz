@@ -33,6 +33,18 @@ export async function openContext(device: Device): Promise<BrowserContext> {
 const union = (b: Box[]): Box => { const x = Math.min(...b.map(i => i.x)), y = Math.min(...b.map(i => i.y)); return { x, y, w: Math.max(...b.map(i => i.x + i.w)) - x, h: Math.max(...b.map(i => i.y + i.h)) - y }; };
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
+const lum = (c: number[]) => { const f = c.map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * f[0] + .7152 * f[1] + .0722 * f[2]; };
+const ratio = (a: number[], b: number[]) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+/** Подтверждают ли пиксели, что фон такой, как в стилях, и что текст на нём действительно бледный. */
+export function paints(px: Uint8Array, W: number, H: number, b: Box, e: { bg: string; contrast: number | null }) {
+  const x0 = Math.max(0, Math.round(b.x)), y0 = Math.max(0, Math.round(b.y)), x1 = Math.min(W, Math.round(b.x + b.w)), y1 = Math.min(H, Math.round(b.y + b.h)), bins = new Map<number, number>(); let n = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * W + x) * 3, key = (px[i] >> 3) << 10 | (px[i + 1] >> 3) << 5 | px[i + 2] >> 3; bins.set(key, (bins.get(key) ?? 0) + 1); n++; }
+  if (!n) return false; const rgb = (k: number) => [(k >> 10) * 8 + 4, (k >> 5 & 31) * 8 + 4, (k & 31) * 8 + 4], sorted = [...bins].sort((p, q) => q[1] - p[1]), bg = rgb(sorted[0][0]), want = [1, 3, 5].map(i => parseInt(e.bg.slice(i, i + 2), 16));
+  if (sorted[0][1] / n < .3 || ratio(bg, want) > 1.2) return false;
+  const ink = sorted.slice(1).filter(([, c]) => c / n > .004).reduce((m, [k]) => Math.max(m, ratio(rgb(k), bg)), 1), said = e.contrast ?? 21;
+  return ink > 1.15 && ink < said * 1.35 + .2;
+}
+
 /** Открытая страница: умеет описать себя, снять кадр и временно показать правку. */
 export class Live {
   private overlay: string | null = null;
@@ -109,4 +121,11 @@ export class Live {
     await this.reset(); return { box: union(marks), before, after };
   }
   image() { return this.full; }
+
+  /** Бледный текст сверяем с самим снимком: стили не видят картинок, подложек и анимаций. Где пиксели спорят со стилями, контраст считаем неизвестным. */
+  async verify(s: Scan) {
+    if (!this.full) return; const low = s.els.filter(e => e.contrast !== null && e.contrast < 4.5 && e.role !== 'image').slice(0, 300); if (!low.length) return;
+    const { data, info } = await sharp(this.full).removeAlpha().raw().toBuffer({ resolveWithObject: true }), k = info.width / s.w;
+    for (const e of low) if (!paints(data, info.width, info.height, { x: e.x * k, y: e.y * k, w: e.w * k, h: e.h * k }, e)) e.contrast = null;
+  }
 }

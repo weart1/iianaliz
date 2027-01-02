@@ -4,7 +4,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { analyze } from '../src/engine/analyze';
-import { Live, closeBrowser, openContext } from '../src/engine/capture';
+import { Live, closeBrowser, openContext, paints } from '../src/engine/capture';
 import { DEMOS, DEMO_PROFILE } from '../src/engine/demo';
 import type { Kind, Result, Shot } from '../src/engine/types';
 
@@ -36,3 +36,14 @@ it('берёт цвет у самого текста, а не у обёртки,
 });
 it('номера идут по порядку', () => { for (const r of Object.values(got)) expect(r.findings.map(f => f.n)).toEqual(r.findings.map((_, i) => i + 1)); });
 it('клиент видит советы только на английском', () => { for (const r of Object.values(got)) expect(JSON.stringify(r)).not.toMatch(/[а-яё]/i); });
+it('на настоящих сайтах: видит первый экран внутри header, не путает карточки, обрезанное и скрытое', async () => {
+  const ctx = await openContext('phone'), page = await ctx.newPage(), live = new Live(page, dir, 'phone'), btn = 'display:block;padding:14px;background:#111;color:#fff';
+  await page.setContent(`<header style="height:600px"><nav style="height:50px"><a href="#" style="${btn}">Log in</a></nav><h1>Fresh <span aria-hidden="true">coffee beans</span><span style="position:absolute;width:1px;height:1px;overflow:hidden">Fresh coffee beans at your door every single month</span></h1><a href="#" style="${btn}">Get coffee</a></header>
+    <a href="#m" style="position:absolute;top:-80px;${btn}">Skip to main content</a><a href="#" style="display:block;border:1px solid">Garlicky fried chicken sandwiches with honey mustard mayo and roasted carrots on the side</a>
+    <div style="width:300px;overflow:hidden;position:relative;height:60px"><a href="#" style="position:absolute;left:290px;width:200px;${btn}">Next slide</a></div>`);
+  const s = await live.scan(); await ctx.close(); expect(s.els.filter(e => e.role === 'action').map(e => [e.text, e.nav])).toEqual([['Log in', true], ['Get coffee', false]]); expect(s.els.find(e => e.role === 'h1')).toMatchObject({ text: 'Fresh coffee beans', nav: false });
+});
+it('сверяет бледный текст с пикселями снимка', () => {
+  const W = 40, H = 20, px = (bg: number[], ink: number[]) => { const a = new Uint8Array(W * H * 3); for (let i = 0; i < W * H; i++) a.set(i % 9 ? bg : ink, i * 3); return a; }, b = { x: 0, y: 0, w: W, h: H }, e = { bg: '#ffffff', contrast: 1.6 };
+  expect(paints(px([255, 255, 255], [204, 204, 204]), W, H, b, e)).toBe(true); expect(paints(px([20, 40, 90], [204, 204, 204]), W, H, b, e)).toBe(false); expect(paints(px([255, 255, 255], [10, 10, 10]), W, H, b, e)).toBe(false);
+});
