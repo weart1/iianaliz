@@ -15,7 +15,7 @@ export async function proxy(req: NextRequest) {
   const host = req.headers.get('host') ?? '';
   if (!HOSTS.has(host.replace(/:\d+$/, ''))) return no('This address is not allowed. Add it to APP_HOST');
   // Сюда обращаются программы, а не страницы: cookie здесь не действуют, доступ даёт только ключ.
-  const at = req.nextUrl.pathname, machine = at === '/mcp' || /^\/api\/oauth\/(token|register|revoke)$/.test(at);
+  const at = req.nextUrl.pathname, machine = at === '/mcp' || at === '/api/billing/hook' || /^\/api\/oauth\/(token|register|revoke)$/.test(at);
   if (at === '/mcp') { const o = req.headers.get('origin'); let ok = !o; try { ok ||= new URL(o!).host === host || (!!process.env.APP_HOST && CLAUDE.has(o!)); } catch {} if (!ok) return no('The request came from another site'); }
   if (!machine && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
     const o = req.headers.get('origin'); let same = false; try { same = !!o && new URL(o).host === host; } catch {}

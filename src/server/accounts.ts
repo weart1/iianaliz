@@ -4,6 +4,7 @@ import path from 'node:path';
 import { can } from '../admin/shared';
 import { UserError, parseUrl } from '../engine/safety';
 import { COOKIE as ADMIN, Denied, guard } from './auth';
+import { stopPaying } from './billing';
 import { sql, tx } from './db';
 import { note } from './journal';
 import { idsOf } from './products';
@@ -87,7 +88,7 @@ export const resumeTo = (req: Request, to: string) => { const n = cookie(req, NE
 export const pageOf = (raw: string | null | undefined) => { try { return raw?.trim() ? parseUrl(raw.slice(0, 2000)).href : ''; } catch { return ''; } };
 export async function leave(req: Request) { const t = cookie(req, SESSION); if (t) await sql('delete from account_sessions where token=$1', [digest(t)]); }
 export async function removeAccount(req: Request) {
-  const a = await account(req); if (!a) throw new SignedOut();
+  const a = await account(req); if (!a) throw new SignedOut(); await stopPaying(a.id);
   const runs = await sql<{ id: string }>('select id from runs where project_id in (select id from projects where account_id=$1)', [a.id]);
   await sql('delete from login_links where email=$1', [a.email]); await sql('delete from accounts where id=$1', [a.id]);
   for (const r of runs) await rm(path.join(SHOTS, r.id), { recursive: true, force: true }); await note(null, 'Клиент удалил кабинет', `Анализов: ${runs.length}`);

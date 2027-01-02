@@ -12,8 +12,8 @@ const key = () => master ??= (async () => {
   const f = path.join(DATA, 'secret.key'); await mkdir(DATA, { recursive: true });
   await writeFile(f, randomBytes(32), { flag: 'wx', mode: 0o600 }).catch(e => { if (e.code !== 'EEXIST') throw e; }); return readFile(f);
 })().catch(e => { master = undefined; throw e; });
-async function seal(text: string, project: string) { const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', await key(), iv).setAAD(Buffer.from(project)), body = Buffer.concat([c.update(text, 'utf8'), c.final()]); return Buffer.concat([iv, c.getAuthTag(), body]).toString('base64'); }
-async function unseal(text: string, project: string) {
+export async function seal(text: string, project: string) { const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', await key(), iv).setAAD(Buffer.from(project)), body = Buffer.concat([c.update(text, 'utf8'), c.final()]); return Buffer.concat([iv, c.getAuthTag(), body]).toString('base64'); }
+export async function unseal(text: string, project: string) {
   const b = Buffer.from(text, 'base64');
   try { const d = createDecipheriv('aes-256-gcm', await key(), b.subarray(0, 12)).setAAD(Buffer.from(project)).setAuthTag(b.subarray(12, 28)); return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8'); }
   catch { throw new UserError('We can no longer read the key. Please connect the service again'); }

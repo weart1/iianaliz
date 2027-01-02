@@ -190,3 +190,6 @@ pre{margin:0;padding:17px 20px;border-radius:14px;background:#0f0f0f;color:#e9e9
 @media(max-width:960px){.along{grid-template-columns:minmax(0,1fr)}.two{max-width:420px}.now-better{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:700px){.threads li{grid-template-columns:minmax(0,1fr)}.tn{grid-row:auto}.threads dl{grid-template-columns:minmax(0,1fr);gap:10px}.frame{height:230px}.seg.frames{display:flex;border-radius:20px}}
 .th2 small{font-size:13px}.side-who.own>p:first-of-type::first-letter{text-transform:uppercase}
+
+.bill{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px}.bill p{margin:0}.plans .buy{margin-top:16px;justify-self:start;align-self:end}
+.plans .pro .buy{background:#fff;color:#0a0a0a}.plans>section:not(.pro){display:flex;flex-direction:column}.plans>section:not(.pro) .buy{margin-top:auto;align-self:flex-start}.plans>section:not(.pro) .oks{margin-bottom:18px}
