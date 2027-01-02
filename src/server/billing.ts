@@ -26,7 +26,20 @@ async function tried<T>(fn: () => Promise<T>): Promise<T> {
 // ---------- Настройка Stripe: товары, цены, страница управления и уведомления создаются сами ----------
 const product = (p: PaidPlan) => `upvertly_${p}`;
 const planOfProduct = (id: string) => (['starter', 'pro', 'elite'] as const).find(p => product(p) === id);
+/** Цены, которые владелец завёл в Stripe сам. Тариф цены определяем по сумме, а порядок здесь только запасной. */
+const OWN: Record<PaidPlan, { product: string; price: string }> = {
+  starter: { product: 'prod_VvKtc04Ef8Jm5p', price: 'price_1UtUDo3PkvihUffz8YpDHF40' }, pro: { product: 'prod_VvKuAyq1RhfnWr', price: 'price_1UtUEe3PkvihUffzEVLsZola' }, elite: { product: 'prod_VvKvyz8mppXnTZ', price: 'price_1UtUFC3PkvihUffzPzfTdJJw' }
+};
+const PAID = Object.keys(OWN) as PaidPlan[];
+async function ownPrice(s: Stripe, p: PaidPlan) {
+  const all = await Promise.all(PAID.map(x => s.prices.retrieve(OWN[x].price).catch(e => { if (gone(e)) return null; throw e; })));
+  const fit = all.find(x => x?.active && x.currency === 'usd' && x.unit_amount === PLANS[p].price * 100 && x.recurring?.interval === 'month' && x.recurring.interval_count === 1);
+  if (!fit && all.some(Boolean)) console.error(`Stripe: среди ваших цен нет активной на $${PLANS[p].price} в месяц для тарифа ${PLANS[p].name}. Создаём свою`);
+  return fit?.id;
+}
+/** С тестовым ключом цен владельца может не быть, тогда создаём свои. */
 async function priceOf(s: Stripe, p: PaidPlan) {
+  const own = await ownPrice(s, p); if (own) return own;
   const plan = PLANS[p], key = `upvertly_${p}_${plan.price}_usd_month`, found = (await s.prices.list({ lookup_keys: [key], active: true, limit: 1 })).data[0]; if (found) return found.id;
   await s.products.create({ id: product(p), name: `Upvertly ${plan.name}` }).catch(e => { if (!(e instanceof Stripe.errors.StripeError && e.code === 'resource_already_exists')) throw e; });
   return (await s.prices.create({ product: product(p), currency: 'usd', unit_amount: plan.price * 100, recurring: { interval: 'month' }, lookup_key: key }, { idempotencyKey: key })).id;
@@ -47,7 +60,8 @@ async function portalConfig(s: Stripe) {
 
 // ---------- Подписка ----------
 const LIVE = new Set(['active', 'trialing', 'past_due']), DEAD = new Set(['canceled', 'incomplete_expired']);
-const mine = (x: Stripe.Subscription) => { const it = x.items.data[0], p = it?.price.product; return it && planOfProduct(typeof p === 'string' ? p : p?.id ?? ''); };
+const mine = (x: Stripe.Subscription) => { const it = x.items.data[0], p = it?.price.product; const id = typeof p === 'string' ? p : p?.id ?? ''; if (!it) return undefined;
+  return PAID.some(x => OWN[x].product === id) ? PAID.find(x => PLANS[x].price * 100 === it.price.unit_amount) ?? PAID.find(x => OWN[x].product === id) : planOfProduct(id); };
 /** Состояние всегда берём из самого Stripe, поэтому порядок и повторы уведомлений ни на что не влияют. */
 export async function sync(customer: string) {
   const all = (await stripe().subscriptions.list({ customer, status: 'all', limit: 100 })).data.flatMap(x => { const plan = mine(x); return plan && LIVE.has(x.status) ? [{ x, plan }] : []; }).sort((a, b) => PLANS[b.plan].price - PLANS[a.plan].price), best = all[0];

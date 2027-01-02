@@ -27,6 +27,9 @@ export const mail = () => !!(process.env.RESEND_API_KEY && process.env.MAIL_FROM
 export const origin = (req: Request) => hosted() ? `https://${process.env.APP_HOST!.split(',')[0].trim()}` : `http://${req.headers.get('host')}`;
 export const setCookie = (req: Request, name: string, value: string, seconds: number) => `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${origin(req).startsWith('https') ? '; Secure' : ''}`;
 
+/** Метка для страницы: кабинет только что создан. Её читает и сразу стирает пиксель рекламы. */
+export const newcomer = (req: Request) => setCookie(req, 'upvertly_new', '1', 600).replace('; HttpOnly', '');
+
 type Account = { id: number; email: string; name: string; google_sub: string | null; github_id: string | null };
 async function account(req: Request) {
   const t = cookie(req, SESSION); if (!t) return null;
@@ -62,7 +65,7 @@ type Person = { email: string; name?: string; via?: { col: 'google_sub' | 'githu
 /** Находит или создаёт кабинет и открывает сеанс. Адрес почты к этому моменту уже подтверждён. */
 export async function enter(p: Person) {
   const email = p.email.trim().toLowerCase(), g = p.via;
-  const a = await tx(async q => {
+  let fresh = false; const a = await tx(async q => {
     await q('select pg_advisory_xact_lock(hashtext($1))', [email]);
     let [a] = g ? await q<Account>(`select * from accounts where ${g.col}=$1`, [g.id]) : [];
     if (!a) {
@@ -72,12 +75,12 @@ export async function enter(p: Person) {
         if (a[g.col] || !g.sure) throw new UserError(`This email already has an account. Sign in with ${a.google_sub && g.col !== 'google_sub' ? 'Google' : a.github_id && g.col !== 'github_id' ? 'GitHub' : 'an email link'}.`);
         await q(`update accounts set ${g.col}=$2 where id=$1`, [a.id, g.id]);
       }
-      if (!a) { [a] = await q<Account>('insert into accounts(email,google_sub,github_id,name) values ($1,$2,$3,$4) returning *', [email, g?.col === 'google_sub' ? g.id : null, g?.col === 'github_id' ? g.id : null, (p.name ?? '').slice(0, 120)]); await q('insert into projects(id,account_id,profile) values ($1,$2,$3)', [randomBytes(8).toString('hex'), a.id, '{}']); }
+      if (!a) { fresh = true; [a] = await q<Account>('insert into accounts(email,google_sub,github_id,name) values ($1,$2,$3,$4) returning *', [email, g?.col === 'google_sub' ? g.id : null, g?.col === 'github_id' ? g.id : null, (p.name ?? '').slice(0, 120)]); await q('insert into projects(id,account_id,profile) values ($1,$2,$3)', [randomBytes(8).toString('hex'), a.id, '{}']); }
     }
     await q('update accounts set last_at=now() where id=$1', [a.id]); return a;
   });
   const token = secret(); await sql('delete from account_sessions where expires_at < now()'); await sql(`insert into account_sessions(token,account_id,expires_at) values ($1,$2, now() + interval '${DAYS} days')`, [digest(token), a.id]);
-  return { token, project: (await idsOf(a.id))[0] };
+  return { token, fresh, project: (await idsOf(a.id))[0] };
 }
 /** Если человек оставил ссылку на главной, разбор начинается сразу после входа. */
 export async function landOn(project: string, page: string) {
@@ -109,7 +112,7 @@ export async function sendLink(req: Request, email: string, page: string) {
 }
 export async function useLink(token: string) {
   const [l] = await sql<{ email: string; page: string }>('update login_links set used=true where token=$1 and not used and expires_at > now() returning email, page', [digest(token)]); if (!l) throw new UserError('This link has expired or was already used. Request a new one.');
-  const e = await enter({ email: l.email }); return { token: e.token, to: await landOn(e.project, l.page) };
+  const e = await enter({ email: l.email }); return { token: e.token, fresh: e.fresh, to: await landOn(e.project, l.page) };
 }
 
 // ---------- Google: код + PKCE + state + nonce ----------
@@ -130,7 +133,7 @@ export async function googleBack(req: Request, q: URLSearchParams) {
   if (!['https://accounts.google.com', 'accounts.google.com'].includes(String(c.iss)) || c.aud !== process.env.GOOGLE_CLIENT_ID || Number(c.exp) * 1000 < Date.now() || c.nonce !== nonce || !c.sub) return bad('поля не сошлись');
   if (c.email_verified !== true || typeof c.email !== 'string') throw new UserError('Your Google email is not verified.');
   const e = await enter({ email: c.email, name: typeof c.name === 'string' ? c.name : '', via: { col: 'google_sub', id: String(c.sub), sure: /@gmail\.com$/i.test(c.email) || !!c.hd } });
-  return { token: e.token, to: await landOn(e.project, pageOf(Buffer.from(page, 'base64url').toString())) };
+  return { token: e.token, fresh: e.fresh, to: await landOn(e.project, pageOf(Buffer.from(page, 'base64url').toString())) };
 }
 
 // ---------- GitHub: код + PKCE + state. Ключ доступа нужен один раз, чтобы узнать почту, и нигде не хранится ----------
@@ -156,5 +159,5 @@ export async function githubBack(req: Request, q: URLSearchParams) {
   if (!me.id) throw new UserError('GitHub sign-in did not work. Please try again.');
   if (!main) throw new UserError('Your main GitHub email is not verified. Confirm it on GitHub and try again.');
   const e = await enter({ email: main.email, name: me.name || me.login || '', via: { col: 'github_id', id: String(me.id), sure: false } });
-  return { token: e.token, to: await landOn(e.project, pageOf(Buffer.from(page, 'base64url').toString())) };
+  return { token: e.token, fresh: e.fresh, to: await landOn(e.project, pageOf(Buffer.from(page, 'base64url').toString())) };
 }

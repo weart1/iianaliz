@@ -1,6 +1,6 @@
 'use client';
 import { usePathname, useRouter } from 'next/navigation';
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { App } from './app';
 import type { Api } from './ctx';
 
@@ -26,5 +26,7 @@ const api: Api = {
 const same = (to: string) => to;
 export function Root() {
   const router = useRouter(), path = usePathname(), go = useCallback((to: string) => router.push(to), [router]);
+  // Только что зарегистрировался: один раз сообщаем рекламе о регистрации. В остальное время пикселя в кабинете нет.
+  useEffect(() => { if (/(^|;\s*)upvertly_new=1/.test(document.cookie)) { const s = document.createElement('script'); s.src = '/brand/pixel.js'; document.head.append(s); } }, []);
   return <App api={api} path={path} go={go} href={same} />;
 }
