@@ -27,6 +27,6 @@ const same = (to: string) => to;
 export function Root() {
   const router = useRouter(), path = usePathname(), go = useCallback((to: string) => router.push(to), [router]);
   // Только что зарегистрировался: один раз сообщаем рекламе о регистрации. В остальное время пикселя в кабинете нет.
-  useEffect(() => { if (/(^|;\s*)upvertly_new=1/.test(document.cookie)) { const s = document.createElement('script'); s.src = '/brand/pixel.js'; document.head.append(s); } }, []);
+  useEffect(() => { if (/(^|;\s*)upvertly_new=signup_/.test(document.cookie)) { const s = document.createElement('script'); s.src = '/brand/pixel.js'; document.head.append(s); } }, []);
   return <App api={api} path={path} go={go} href={same} />;
 }

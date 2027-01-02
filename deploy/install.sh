@@ -85,7 +85,7 @@ main() {
   # Свои настройки, например ANTHROPIC_API_KEY, пишите в /etc/iianaliz/env: обновление его не трогает.
   [ -f "$conf/env" ] || { (umask 077; echo '# ANTHROPIC_API_KEY=' > "$conf/env"); }
   # Свои ключи не трогаем, только подсказываем названия новых.
-  local k; for k in RUNWARE_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET RESEND_API_KEY MAIL_FROM STRIPE_SECRET_KEY; do grep -q "$k=" "$conf/env" || echo "# $k=" >> "$conf/env"; done
+  local k; for k in RUNWARE_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET RESEND_API_KEY MAIL_FROM STRIPE_SECRET_KEY OPENAI_ADS_KEY; do grep -q "$k=" "$conf/env" || echo "# $k=" >> "$conf/env"; done
   [ -f "$conf/password" ] || { (umask 077; openssl rand -hex 12 > "$conf/password"); }
 
   cat > /etc/systemd/system/iianaliz.service <<UNIT

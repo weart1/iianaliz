@@ -33,7 +33,7 @@ describe('регистрация', () => {
     const r = await byMail('Ann@Firm.example', 'https://firm.example/'); a = ck(r); const { to } = await r.json(); expect(to).toMatch(/^\/run\/[a-f0-9]{16}$/); run = to.slice(5); expect(r.headers.get('set-cookie')).toMatch(/HttpOnly; SameSite=Lax.*Secure/);
     expect((await hit('auth', 'POST', '', { token: mails.at(-1) }, { step: 'verify' })).status).toBe(400); expect(await (await hit('account', 'GET', a)).json()).toEqual({ email: 'ann@firm.example', hosted: true });
   });
-  it('метка нового кабинета ставится только при регистрации', async () => { const e = 'fresh@firm.example'; expect(ck(await byMail(e), 'upvertly_new')).toBe('upvertly_new=1'); expect(ck(await byMail(e), 'upvertly_new')).toBeUndefined(); });
+  it('метка нового кабинета ставится только при регистрации', async () => { const e = 'fresh@firm.example'; expect(ck(await byMail(e), 'upvertly_new')).toMatch(/^upvertly_new=signup_[a-f0-9]{24}$/); expect(ck(await byMail(e), 'upvertly_new')).toBeUndefined(); });
   it('чужой разбор и снимок не открыть, не изменить и не удалить', async () => {
     b = ck(await byGoogle({ sub: '1', email: 'bob@gmail.com' })); await mkdir(path.join(dir, 'shots', run), { recursive: true }); await writeFile(path.join(dir, 'shots', run, 'screen-0.webp'), 'x'); const f = { run, file: 'screen-0.webp' };
     expect((await hit('file', 'GET', a, undefined, f)).status).toBe(200); expect((await hit('file', 'GET', b, undefined, f)).status).toBe(404); expect((await hit('file', 'GET', '', undefined, f)).status).toBe(404);

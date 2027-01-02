@@ -28,7 +28,7 @@ export const origin = (req: Request) => hosted() ? `https://${process.env.APP_HO
 export const setCookie = (req: Request, name: string, value: string, seconds: number) => `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${origin(req).startsWith('https') ? '; Secure' : ''}`;
 
 /** Метка для страницы: кабинет только что создан. Её читает и сразу стирает пиксель рекламы. */
-export const newcomer = (req: Request) => setCookie(req, 'upvertly_new', '1', 600).replace('; HttpOnly', '');
+export const newcomer = (req: Request, id: string) => setCookie(req, 'upvertly_new', id, 600).replace('; HttpOnly', '');
 
 type Account = { id: number; email: string; name: string; google_sub: string | null; github_id: string | null };
 async function account(req: Request) {
