@@ -59,7 +59,7 @@ describe('регистрация', () => {
     await sql("delete from accounts where email='dev@firm.example'");
   });
   it('все призывы на главной ведут на регистрацию', async () => {
-    const html = await (await import('node:fs/promises')).readFile('public/landing.html', 'utf8'), links = [...html.matchAll(/<a class="b[ "][^>]*>/g)].map(m => m[0]); expect(links.length).toBeGreaterThanOrEqual(8); for (const l of links) expect(l).toContain('href="/signup"');
+    const html = await (await import('node:fs/promises')).readFile('public/landing.html', 'utf8'), links = [...html.matchAll(/<a class="b[ "][^>]*>/g)].map(m => m[0]); expect(links.length).toBeGreaterThanOrEqual(15); for (const l of links) expect(l).toContain('href="/signup"');
   });
   it('пределы: на Free два сразу, суточный предел, пять писем в час', async () => {
     const s = () => hit('runs', 'POST', b, { demo: 'quiz' }); for (let i = 0; i < 2; i++) expect((await s()).status).toBe(201); expect((await (await s()).json()).error).toContain('allows 2 in the queue');
