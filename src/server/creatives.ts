@@ -4,6 +4,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { z } from 'zod';
 import { aiReady, sum } from '../engine/ai';
+import type { Feedback } from '../engine/claude';
 import { analyze, ready, type Opts } from '../engine/analyze';
 import { askCreative, buildCreative, frameFile } from '../engine/creative';
 import { DEMO_CREATIVE } from '../engine/demo-creative';
@@ -58,11 +59,11 @@ const MUTE = 'Claude did not respond. Your pages were not used up. Please try ag
 export async function runPath(dir: string, input: CreativeInput, run: { url: string; device: Device; title: string }, profile: Profile, demo: boolean, o: Omit<Opts, 'dir' | 'bridge'>): Promise<Result> {
   const to: Dest = input.to ?? 'landing', images = await Promise.all(input.frames.map((_, i) => readFile(path.join(dir, frameFile(i))))), sizes = await Promise.all(images.map(async b => { const m = await sharp(b).metadata(); return { w: m.width, h: m.height }; }));
   const ask = <T,>(x: Promise<T>) => x.catch(e => { console.error('Общий анализ не удался:', e instanceof Error ? e.message : e); throw new UserError(MUTE); });
-  await o.onStage?.('Claude is looking at your ad'); const seen = demo ? Promise.resolve({ raw: DEMO_CREATIVE.raw, usage: undefined }) : ask(askCreative(images, input, profile)); seen.catch(() => {}); // страница может не открыться раньше, чем придёт ответ
+  await o.onStage?.('Claude is looking at your ad'); const seen = demo ? Promise.resolve({ raw: DEMO_CREATIVE.raw, usage: undefined }) : ask(askCreative(images, input, profile, o.feedback)); seen.catch(() => {}); // страница может не открыться раньше, чем придёт ответ
   let both: { raw: PathRaw; usage?: Result['usage'] } | undefined, built: ReturnType<typeof pathOf> | undefined, extra: ReturnType<typeof adItems> = [];
   const page = await analyze({ kind: to === 'landing' ? 'landing' : 'quiz', device: run.device, title: run.title, steps: [{ title: DEST[to], url: run.url, visits: null }] }, profile, { ...o, dir, intro: to === 'onboarding', quiet: demo, bridge: async (scans, found) => {
     const ad = (await seen).raw, link = measureLink(ad, input, scans), have = [...found, ...ad.advice.map(a => a.title), ...(link.draft ? [link.draft.draft.title] : [])];
-    both = demo ? { raw: DEMO_PATH.raw } : await ask(askPath({ frames: images, first: await readFile(path.join(dir, 'screen-0.webp')), input, to, ad, scans, profile, found: have }));
+    both = demo ? { raw: DEMO_PATH.raw } : await ask(askPath({ frames: images, first: await readFile(path.join(dir, 'screen-0.webp')), input, to, ad, scans, profile, found: have, samples: o.brain?.samples, feedback: o.feedback }));
     built = pathOf(both.raw, ad, input, to, scans, profile, link.checks); extra = adItems(both.raw, ad, input, scans, profile, sizes);
     return [...(link.draft ? [link.draft] : []), ...pageDrafts(both.raw, ad, input, scans, profile)];
   } });
@@ -72,10 +73,10 @@ export async function runPath(dir: string, input: CreativeInput, run: { url: str
 }
 
 /** Разбор из очереди. Кадры уже лежат в папке анализа. */
-export async function runCreative(dir: string, input: CreativeInput, profile: Profile, demo: boolean, stage: (s: string) => unknown): Promise<Result> {
+export async function runCreative(dir: string, input: CreativeInput, profile: Profile, demo: boolean, stage: (s: string) => unknown, feedback?: Feedback): Promise<Result> {
   const images = await Promise.all(input.frames.map((_, i) => readFile(path.join(dir, frameFile(i)))));
   if (demo) return buildCreative(DEMO_CREATIVE.raw, images, input, profile, dir);
   await stage('Claude is looking at your creative'); let r: Awaited<ReturnType<typeof askCreative>>;
-  try { r = await askCreative(images, input, profile); } catch (e) { console.error('Оценка креатива не удалась:', e instanceof Error ? e.message : e); throw new UserError('Claude did not respond. Your page was not used up. Please try again in a few minutes'); }
+  try { r = await askCreative(images, input, profile, feedback); } catch (e) { console.error('Оценка креатива не удалась:', e instanceof Error ? e.message : e); throw new UserError('Claude did not respond. Your page was not used up. Please try again in a few minutes'); }
   await stage('Marking what to fix'); return { ...await buildCreative(r.raw, images, input, profile, dir), usage: r.usage };
 }

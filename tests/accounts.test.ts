@@ -72,9 +72,17 @@ describe('регистрация', () => {
     const x = await (await go(1)).json(); expect(await used()).toBe(3); await (await import('../src/server/products')).refund(x.id); expect(await used()).toBe(2); await sql("update runs set state='failed'");
     await sql("update accounts set plan='pro' where email='bob@gmail.com'"); await sql("update starts set at = now() - interval '40 days'"); expect(await used()).toBe(0);
   });
+  it('предел Claude и общий бюджет останавливают бесплатный тариф, учебные примеры работают', async () => {
+    const c = ck(await byMail('cap@firm.example')), one = () => hit('runs', 'POST', c, { kind: 'landing', device: 'phone', steps: [{ url: 'https://firm.example/' }] }), demo = () => hit('runs', 'POST', c, { demo: 'quiz' }), idle = () => sql("update runs set state='failed'"), put = (usd: number, who: string) => sql(`insert into usage(what,version,input,output,usd,account_id) values ('run',1,0,0,$1,${who})`, [usd]), me = "(select id from accounts where email='cap@firm.example')";
+    await put(1.6, me); expect((await (await one()).json()).error).toContain('Claude limit of the Free plan'); expect((await demo()).status).toBe(201); await idle();
+    await sql("update accounts set plan='starter' where email='cap@firm.example'"); expect((await one()).status).toBe(201); await idle(); await sql("update accounts set plan='free' where email='cap@firm.example'"); await sql('delete from usage');
+    process.env.AI_BUDGET_USD = '10'; await put(11, 'null'); expect((await (await one()).json()).error).toContain('paused until the 1st'); delete process.env.AI_BUDGET_USD; await sql('delete from usage'); expect((await one()).status).toBe(201); await idle();
+    await sql(`insert into starts select id, 'z', 0 from accounts, generate_series(1,5) where email='cap@firm.example'`); expect((await (await one()).json()).error).toContain('includes 5 analyses a day'); expect((await demo()).status).toBe(201); await idle();
+    await sql("delete from accounts where email='cap@firm.example'");
+  });
   it('цены и лимиты на лендинге совпадают с настоящими', async () => {
     const { PLANS } = await import('../src/engine/plans'), html = await (await import('node:fs/promises')).readFile('public/landing.html', 'utf8');
-    for (const p of Object.values(PLANS)) { const card = html.split(`data-plan="${p.id}"`)[1]?.split('</article>')[0] ?? ''; expect(card).toContain(`>$${p.price}<`); expect(card).toContain(`<b>${p.pages} pages</b>`); expect(card).toMatch(new RegExp(`<b>${p.products} products?</b>`)); expect(card).toContain(`<b>${p.queue} analyses</b>`); expect(card.includes('Front of the queue')).toBe(!!p.first); }
+    for (const p of Object.values(PLANS)) { const card = html.split(`data-plan="${p.id}"`)[1]?.split('</article>')[0] ?? ''; expect(card).toContain(`>$${p.price}<`); expect(card).toContain(`<b>${p.pages} pages</b>`); expect(card).toMatch(new RegExp(`<b>${p.products} products?</b>`)); expect(card).toContain(`<b>${p.queue} analyses</b> queued at once, up to ${p.day} a day`); expect(card.includes('Front of the queue')).toBe(!!p.first); }
   });
   it('продукты разделены, предел тарифа держится, чужой продукт не выбрать', async () => {
     const add = (name: string) => hit('products', 'POST', b, { name }), r = await add('Второй'), pc = ck(r, 'upvertly_product'), two = `${b}; ${pc}`, id = pc.split('=')[1]; expect(await (await hit('runs', 'GET', two)).json()).toEqual([]); expect((await (await hit('project', 'GET', two)).json()).name).toBe('Второй');

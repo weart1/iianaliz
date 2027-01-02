@@ -11,7 +11,7 @@ import { runCreative, runPath } from './creatives';
 import { sql } from './db';
 import { note } from './journal';
 import { refund, spend } from './products';
-import { PROJECT, SHOTS, liveBrain, saveSnap, shadow } from './training';
+import { PROJECT, SHOTS, feedbackOf, liveBrain, saveSnap, shadow } from './training';
 
 export { SHOTS };
 const LIMIT_MS = 6 * 60_000;
@@ -87,10 +87,11 @@ export async function work() {
         const brain = await liveBrain(); await sql('update runs set version=$2 where id=$1', [r.id, brain.version]);
         const stop = new AbortController(), late = new Promise<never>((_, no) => { timer = setTimeout(() => { stop.abort(); no(new UserError(r.kind === 'creative' ? 'This takes too long. Please try again' : 'The page takes too long to respond. Try again or use fewer steps')); }, LIMIT_MS); });
         const stage = (s: string) => sql("update runs set stage=$2 where id=$1 and state='running'", [r.id, s]), kind = r.kind;
+        const feedback = r.demo ? [] : await feedbackOf(r.project_id);
         const traffic = r.demo || kind === 'creative' ? null : await trafficFor(r.project_id, r.steps.map(s => s.url), r.device);
-        const result = await Promise.race([kind === 'creative' ? runCreative(dir, r.creative!, r.profile, r.demo, stage) : kind === 'path' ? runPath(dir, r.creative!, { url: r.steps[0].url, device: r.device, title: r.title }, r.profile, r.demo, { traffic, signal: stop.signal, brain, onStage: stage }) : analyze({ kind, device: r.device, title: r.title, steps: kind === 'funnel' ? fill(r.steps, traffic) : r.steps }, r.profile, { dir, traffic, signal: stop.signal, brain, onSnap: s => stop.signal.aborted ? undefined : saveSnap(r.id, s), onStage: stage }), late]);
+        const result = await Promise.race([kind === 'creative' ? runCreative(dir, r.creative!, r.profile, r.demo, stage, feedback) : kind === 'path' ? runPath(dir, r.creative!, { url: r.steps[0].url, device: r.device, title: r.title }, r.profile, r.demo, { feedback, traffic, signal: stop.signal, brain, onStage: stage }) : analyze({ kind, device: r.device, title: r.title, steps: kind === 'funnel' ? fill(r.steps, traffic) : r.steps }, r.profile, { dir, feedback, traffic, signal: stop.signal, brain, onSnap: s => stop.signal.aborted ? undefined : saveSnap(r.id, s), onStage: stage }), late]);
         await sql("update runs set state='done', stage='', result=$2, finished_at=now() where id=$1", [r.id, JSON.stringify(result)]);
-        if (result.usage) await sql("insert into usage(what,version,input,output,usd) values ('run',$1,$2,$3,$4)", [brain.version, result.usage.input, result.usage.output, result.usage.usd]);
+        if (result.usage) await sql("insert into usage(what,version,input,output,usd,account_id) values ('run',$1,$2,$3,$4,(select account_id from projects where id=$5))", [brain.version, result.usage.input, result.usage.output, result.usage.usd, r.project_id]);
         if (!files(kind)) await shadow(r.id).catch(e => console.error('Пробная версия не посчиталась:', e));
       } catch (e) {
         if (!(e instanceof UserError)) console.error('Разбор не удался:', e);

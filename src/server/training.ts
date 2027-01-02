@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GRADES, REASONS, type Config, type ExamRow, type Grade, type Me, type Role, CAN } from '../admin/shared';
+import { sectionOf, type Feedback } from '../engine/claude';
 import { advise, aiReady, INSTRUCTIONS, type Answer, type Ask } from '../engine/ai';
 import type { Brain, Fact, Tune } from '../engine/brain';
 import { NEED, answers, compare, gates, learn, verdict, type AiPart, type Change, type Example, type Gate, type Pages } from '../engine/learn';
@@ -84,8 +85,16 @@ export function reviewTargets(id: string, r: Result): Target[] {
   return [...all.filter(t => t.state !== 'passed'), ...all.filter(t => t.state === 'passed').sort((a, b) => pick(a) < pick(b) ? -1 : 1).slice(0, 3)];
 }
 
+/** Чему научил сам клиент: последние решения по советам для этого продукта. Чужие отметки сюда не попадают, поэтому согласие не нужно. */
+export async function feedbackOf(product: string, n = 16): Promise<Feedback> {
+  const rows = await sql<{ status: string; reason: string | null; f: { title: string; replace: string } }>(`select d.status, d.reason, f.value as f from (select distinct on (x.run_id, x.finding_id) x.* from decisions x join runs r on r.id=x.run_id where r.project_id=$1 and not r.demo and r.state='done' order by x.run_id, x.finding_id, x.id desc) d
+    join runs r on r.id=d.run_id cross join lateral jsonb_array_elements(r.result->'findings') f where f.value->>'id'=d.finding_id and d.status<>'new' order by d.id desc limit 60`, [product]);
+  const seen = new Set<string>(), all = rows.filter(r => !seen.has(r.f.title) && seen.add(r.f.title)).map(r => ({ useful: r.status !== 'dismissed', advice: r.f.title, change: (r.f.replace ?? '').slice(0, 160), ...(r.reason ? { reason: r.reason.slice(0, 200) } : {}) }));
+  const no = all.filter(x => !x.useful).slice(0, n / 2); return [...no, ...all.filter(x => x.useful).slice(0, n - no.length)];
+}
+
 // ---------- Наборы и версии ----------
-type ExRow = { id: number; run_id: string; key: string; rule: string; expected: boolean; fix: string | null; advice: { title: string; was: string; advice: string }; site: string; country: string; niche: string };
+type ExRow = { kind?: string; id: number; run_id: string; key: string; rule: string; expected: boolean; fix: string | null; advice: { title: string; was: string; advice: string }; site: string; country: string; niche: string };
 const toEx = (e: ExRow): Example => ({ run: e.run_id, key: e.key, rule: e.rule, expected: e.expected, site: e.site, country: e.country, niche: e.niche });
 async function pagesOf(ids: string[]): Promise<Pages> {
   const out: Pages = new Map(), runs = await sql<RunRow>('select * from runs where id = any($1)', [ids]), snaps = await sql<{ run_id: string; snap: Snap }>('select run_id, snap from scans where run_id = any($1) order by n', [ids]);
@@ -106,9 +115,9 @@ export type Hand = { rule: string; limit?: number; off?: boolean };
 export async function build(me: Me, b: { set: number | null; instructions: string | null; hand: Hand[] }) {
   const base = await live(), cfg = structuredClone(base.config); let changes: Change[] = [];
   if (b.set) {
-    const rows = await sql<ExRow>('select e.* from set_items i join examples e on e.id=i.example_id where i.set_id=$1 and not e.excluded order by e.id', [b.set]); if (!rows.length) throw new UserError('В наборе не осталось примеров');
+    const rows = await sql<ExRow>('select e.*, r.kind from set_items i join examples e on e.id=i.example_id join runs r on r.id=e.run_id where i.set_id=$1 and not e.excluded order by e.id', [b.set]); if (!rows.length) throw new UserError('В наборе не осталось примеров');
     const ex = rows.map(toEx), r = learn(ex, await pagesOf([...new Set(ex.map(e => e.run))]), cfg.tune); cfg.tune = r.tune; changes = r.changes;
-    if (aiReady()) cfg.samples = rows.filter(e => e.rule === 'ai-text').map(e => ({ ok: e.expected, country: e.country, niche: e.niche, was: e.advice.was, advice: e.advice.advice, fix: e.fix ?? '' }));
+    if (aiReady()) cfg.samples = rows.filter(e => e.rule === 'ai-text').map(e => ({ ok: e.expected, section: e.kind, country: e.country, niche: e.niche, was: e.advice.was, advice: e.advice.advice, fix: e.fix ?? '' }));
   }
   for (const h of b.hand) {
     const l = LIMITS[h.rule], was = cfg.tune[h.rule] ?? {}, now: Tune = { ...was, ...(h.off === undefined ? {} : { off: h.off }), ...(l && h.limit !== undefined ? { limit: Math.min(l.max, Math.max(l.min, h.limit)) } : {}) }; if (!now.off) delete now.off; if (same(was, now)) continue;
@@ -134,7 +143,7 @@ async function askAll(ex: Example[], pages: Pages, brains: Brain[], judge: Judge
   const jobs = brains.flatMap((brain, b) => spots.flatMap(s => [0, 1, 2].map(() => ({ b, brain, ...s })))), votes = new Map<string, number>(), sum = brains.map(() => ({ usd: 0, rejected: 0 })); let next = 0; if (g.__exam) g.__exam.all = jobs.length;
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (let j = jobs[next++]; j; j = jobs[next++]) {
-      const p = pages.get(j.run)!, { scan } = p.snaps.find(s => s.n === j.n)!, r = await judge({ scan, image: await readFile(path.join(SHOTS, j.run, `screen-${j.n}.webp`)), profile: p.meta.profile, found: [], brain: j.brain });
+      const p = pages.get(j.run)!, { scan } = p.snaps.find(s => s.n === j.n)!, r = await judge({ section: sectionOf(p.meta.kind), scan, image: await readFile(path.join(SHOTS, j.run, `screen-${j.n}.webp`)), profile: p.meta.profile, found: [], brain: j.brain });
       sum[j.b].usd += r.usage.usd; sum[j.b].rejected += r.rejected; if (g.__exam) g.__exam.done++; await sql("insert into usage(what,version,input,output,usd) values ('exam',$1,$2,$3,$4)", [j.brain.version, r.usage.input, r.usage.output, r.usage.usd]);
       for (const k of new Set(r.drafts.map(d => aiKey(j.n, scan.els.find(e => e.id === d.targets[0])?.text ?? '')))) votes.set(`${j.b} ${j.run} ${k}`, (votes.get(`${j.b} ${j.run} ${k}`) ?? 0) + 1);
     }

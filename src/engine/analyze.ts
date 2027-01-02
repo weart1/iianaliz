@@ -3,7 +3,10 @@ import { depthOf, SERVICES } from './traffic';
 import type { Check, Draft, Finding, Profile, Result, RunInput, Scan, Screen, Traffic, Usage } from './types';
 import { Live, openContext } from './capture';
 import { UserError, parseUrl } from './safety';
-import { advise, aiReady } from './ai';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { adviseAll, aiReady, type View } from './ai';
+import { sectionOf, sum, type Feedback, type Section } from './claude';
 import { factsFor, mismatch, pageOf, runRules, type Ctx } from './rules';
 import { aiKey, type Snap } from './replay';
 import { contactInputs, quizRules, secretInputs, type Step } from './quiz';
@@ -15,9 +18,11 @@ export type Opts = { dir: string; signal?: AbortSignal; onStage?: (s: string) =>
   /** Онбординг может состоять из одних объяснений, без вопросов. */
   intro?: boolean;
   /** Не спрашивать Claude о словах: ответы учебного примера написаны заранее. */
-  quiet?: boolean };
+  quiet?: boolean;
+  /** Решения клиента по прежним советам для этого продукта. */
+  feedback?: Feedback };
 /** Всё, что нужно на каждом шаге разбора: версия ИИ, профиль рынка и то, что накопилось по дороге. */
-type Job = { profile: Profile; brain: Brain; stage: (s: string) => Promise<void>; snap: (s: Snap) => Promise<void>; ai: Result['ai']; usage?: Usage; traffic?: Traffic | null; bridge?: Opts['bridge']; intro?: boolean; quiet?: boolean };
+type Job = { profile: Profile; brain: Brain; stage: (s: string) => Promise<void>; snap: (s: Snap) => Promise<void>; ai: Result['ai']; usage?: Usage; traffic?: Traffic | null; bridge?: Opts['bridge']; intro?: boolean; quiet?: boolean; section: Section; feedback?: Feedback };
 const LEVEL = { high: 3, medium: 2, low: 1 }, MAX_STEPS = 24;
 export type Item = { at: number; draft: Draft };
 /** Одно место, одна правка: совет о связи с рекламой важнее такого же совета о словах. */
@@ -33,16 +38,16 @@ export async function analyze(input: RunInput, profile: Profile, o: Opts): Promi
   try {
     const page = await ctx.newPage(); page.on('dialog', d => d.dismiss().catch(() => {})); ctx.on('page', p => { if (p !== page) p.close().catch(() => {}); });
     const live = new Live(page, o.dir, input.device);
-    const job: Job = { profile, brain: o.brain ?? BASE, stage, snap: async s => { await o.onSnap?.(s); }, ai: 'off', traffic: o.traffic, bridge: o.bridge, intro: o.intro, quiet: o.quiet };
+    const job: Job = { profile, brain: o.brain ?? BASE, stage, snap: async s => { await o.onSnap?.(s); }, ai: 'off', traffic: o.traffic, bridge: o.bridge, intro: o.intro, quiet: o.quiet, section: sectionOf(input.kind, o.intro), feedback: o.feedback };
     return input.kind === 'quiz' ? await quiz(live, input, job) : await pages(live, input, job);
   } finally { await ctx.close().catch(() => {}); }
 }
 
-async function think(live: Live, scan: Scan, have: Draft[], job: Job, n: number) {
+async function think(views: View[], found: string[], job: Job): Promise<Item[]> {
   if (!aiReady() || job.quiet || job.ai === 'failed') return [];
   try {
-    const r = await advise({ scan, image: live.image()!, profile: job.profile, found: have.map(h => h.title), stat: job.traffic?.pages[n] ?? null, brain: job.brain }), u = job.usage ?? { input: 0, output: 0, usd: 0 };
-    job.ai = 'ok'; job.usage = { input: u.input + r.usage.input, output: u.output + r.usage.output, usd: u.usd + r.usage.usd }; return r.drafts;
+    const r = await adviseAll(views, { section: job.section, profile: job.profile, found, stat: views.length > 1 ? null : job.traffic?.pages[views[0].n] ?? null, brain: job.brain, feedback: job.feedback });
+    job.ai = 'ok'; job.usage = sum(job.usage, r.usage); return r.items;
   } catch (e) { console.error('Разбор текста через Claude не удался:', e instanceof Error ? e.message : e); job.ai = 'failed'; return []; }
 }
 
@@ -76,7 +81,7 @@ async function pages(live: Live, input: RunInput, job: Job): Promise<Result> {
     const c: Ctx = { scan, profile, device: input.device, page: pageOf(scan, n === 0), tune }, r = runRules(c), found = [...r.drafts]; checks.push(...r.checks.map(x => ({ ...x, at: n }))); await job.snap({ n, page: c.page, scan });
     if (prev && !tune.promise?.off) { const m = mismatch(prev, c); if (m && tune.promise?.level) m.level = tune.promise.level; checks.push({ rule: 'promise', name: 'Pages continue each other', weight: 2, ok: !m, at: n }); if (m && !found.some(f => f.rule === 'headline')) found.push(m); }
     if (aiReady() || job.bridge) await stage(job.bridge ? 'Comparing the ad with the page' : `${label}Claude is reading the text`);
-    const [own, joined] = await Promise.all([aiReady() ? think(live, scan, found, job, n) : [], job.bridge && n === 0 ? job.bridge([scan], found.map(f => f.title)) : []]), extra = joined.map(j => j.draft); found.splice(0, found.length, ...extra, ...without([...found, ...own], extra));
+    const [own, joined] = await Promise.all([aiReady() ? think([{ n, scan, image: live.image()! }], found.map(f => f.title), job) : [], job.bridge && n === 0 ? job.bridge([scan], found.map(f => f.title)) : []]), extra = joined.map(j => j.draft); found.splice(0, found.length, ...extra, ...without([...found, ...own.map(i => i.draft)], extra));
     await stage(`${label}drawing the fixes`);
     raw.push(...await shoot(live, scan, found.map(draft => ({ at: n, draft })), n, job, worst && worst.at === n ? worst.share : 0)); prev = c;
   }
@@ -123,7 +128,9 @@ async function quiz(live: Live, input: RunInput, job: Job): Promise<Result> {
   // В онбординге вход в конце это норма, а проверки написаны словами про квиз.
   if (job.intro) { const say = (t: string) => t.replace(/\bquiz\b/g, 'onboarding'); r.notes = []; r.checks.forEach(c => { c.name = say(c.name); }); r.drafts.forEach(({ draft: d }) => { d.title = say(d.title); d.why = say(d.why); }); }
   items.push(...r.drafts);
-  if (job.bridge) { await stage('Comparing the ad with the first screens'); const joined = await job.bridge(steps.map(s => s.scan), items.map(x => x.draft.title)); items.splice(0, items.length, ...joined, ...items.filter(x => without([x.draft], joined.filter(j => j.at === x.at).map(j => j.draft)).length)); }
+  const titles = items.map(x => x.draft.title), asks = aiReady() && !job.quiet; if (asks || job.bridge) await stage(job.bridge ? 'Comparing the ad with the first screens' : 'Claude is reading every screen');
+  const [own, joined] = await Promise.all([asks ? think(await Promise.all(steps.map(async (s, n) => ({ n, scan: s.scan, image: await readFile(path.join(live.dir, `screen-${n}.webp`)) }))), titles, job) : [], job.bridge ? job.bridge(steps.map(s => s.scan), titles) : []]); items.push(...own);
+  if (job.bridge) { items.splice(0, items.length, ...joined, ...items.filter(x => without([x.draft], joined.filter(j => j.at === x.at).map(j => j.draft)).length)); }
   const raw: Awaited<ReturnType<typeof shoot>> = [], last = Math.max(...items.map(x => x.at), 0), later: { at: number; to: number }[] = [];
   if (items.length) await walk(live, url, async (s, i) => {
     if (i > last + 1) return false; await stage(`Drawing the fixes: screen ${i + 1}`);

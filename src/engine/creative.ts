@@ -1,9 +1,8 @@
 import path from 'node:path';
-import Anthropic from '@anthropic-ai/sdk';
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { TOUCHY, digits, spent } from './ai';
+import { TOUCHY, digits } from './ai';
+import { ask, say, shot, type Feedback } from './claude';
 import { ready } from './analyze';
 import { AGES, COPY, MARKS, SPOTS } from './spots';
 import type { AdCopy, Box, Check, Copies, Creative, CreativeInput, Draft, Finding, Fit, Mark, People as Folk, Profile, Result, Screen } from './types';
@@ -59,18 +58,12 @@ const SYSTEM = `Ты опытный маркетолог и арт-директ�
 const clampFit = (n: number) => Math.max(0, Math.min(3, Math.round(n) || 0)) as Fit;
 const SPEND = ['low', 'middle', 'upper_middle', 'high'] as const, GENDER = ['mostly_women', 'more_women', 'both', 'more_men', 'mostly_men'] as const;
 
-export async function askCreative(images: Buffer[], input: CreativeInput, p: Profile) {
-  const client = new Anthropic({ maxRetries: 2, timeout: 180_000 }), sizes = await Promise.all(images.map(b => sharp(b).metadata()));
-  const res = await client.beta.messages.parse({
-    model: 'claude-opus-5-6', max_tokens: 16_000, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default', system: SYSTEM,
-    output_config: { effort: 'medium', format: betaZodOutputFormat(Answer) },
-    messages: [{ role: 'user', content: [
-      ...images.flatMap((b, i) => [{ type: 'text' as const, text: `Frame ${i}: ${sizes[i].width}x${sizes[i].height} px${input.frames[i].at === undefined ? '' : `, second ${num(input.frames[i].at, 1)}`}` }, { type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/webp' as const, data: b.toString('base64') } }]),
-      { type: 'text', text: JSON.stringify({ type: input.video ? 'video' : images.length > 1 ? 'carousel' : 'image', placement: SPOTS[input.spot].name, limits: COPY[input.spot], ad_text: input.text, how_it_works: p.about, profile: { ...p, name: undefined, about: undefined } }) }
-    ] }]
-  });
-  if (res.stop_reason !== 'end_turn' || !res.parsed_output) throw new Error(`Claude не вернул готовый ответ: ${res.stop_reason}`);
-  return { raw: res.parsed_output, usage: spent(res.usage) };
+export async function askCreative(images: Buffer[], input: CreativeInput, p: Profile, feedback?: Feedback) {
+  const sizes = await Promise.all(images.map(b => sharp(b).metadata()));
+  return ask({ section: 'creative', system: SYSTEM, schema: Answer, feedback, content: [
+    ...images.flatMap((b, i) => [say(`Frame ${i}: ${sizes[i].width}x${sizes[i].height} px${input.frames[i].at === undefined ? '' : `, second ${num(input.frames[i].at, 1)}`}`), shot(b)]),
+    say(JSON.stringify({ type: input.video ? 'video' : images.length > 1 ? 'carousel' : 'image', placement: SPOTS[input.spot].name, limits: COPY[input.spot], ad_text: input.text, how_it_works: p.about, profile: { ...p, name: undefined, about: undefined } }))
+  ] });
 }
 
 type Size = { w: number; h: number };

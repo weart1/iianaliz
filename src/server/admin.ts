@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { can, type FactRow, type Me, type Next, type Perm, type Role, type SetRow, type TargetState, type VersionRow, type Views } from '../admin/shared';
 import { INSTRUCTIONS, aiReady } from '../engine/ai';
+import { trouble } from '../engine/claude';
 import { NEED, kappa } from '../engine/learn';
 import { targetsOf, type Target } from '../engine/replay';
 import { ALL_RULES, LIMITS, ruleName } from '../engine/rules';
@@ -83,6 +84,7 @@ const VIEWS: V = {
     if (r.n >= 10 && r.failed / r.n > .05) alerts.push({ text: `Не удалось ${r.failed} из ${r.n} анализов за неделю`, to: '/admin/runs' });
     if (now.bad) alerts.push({ text: `Эксперты нашли выдумки в советах: ${now.bad}`, to: can(me.role, 'examples') ? '/admin/training' : '/admin/overview' });
     if (now.n >= 20 && was.n >= 20 && share(was)! - share(now)! >= 10) alerts.push({ text: `Полезность советов упала с ${Math.round(share(was)!)}% до ${Math.round(share(now)!)}%`, to: '/admin/versions' });
+    const bad = trouble(); if (bad) alerts.unshift({ text: `Claude не отвечает: ${bad.text}`, to: '/admin/runs' });
     if (budget && usd > budget) alerts.push({ text: `Расход на Claude $${usd.toFixed(2)} выше предела $${budget}`, to: '/admin/runs' });
     if (q?.kappa != null && q.kappa < .6) alerts.push({ text: `Эксперты часто расходятся (согласие ${q.kappa.toFixed(2)}, нужно от 0,60). Договоритесь о правилах оценки`, to: '/admin/review' });
     if (old && can(me.role, 'facts')) alerts.push({ text: `Просроченных фактов в базе знаний: ${old}`, to: '/admin/facts' });
