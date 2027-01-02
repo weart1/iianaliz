@@ -1,6 +1,7 @@
 'use client';
 import { Logo, Mark } from './logo';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import posthog from 'posthog-js';
 import type { Kind } from '../engine/types';
 import { Provider, Link, useApp, type Api } from './ctx';
 import { Analytics, PlanPage, Products } from './cabinet';
@@ -32,7 +33,7 @@ function Side({ fold, close, who }: { fold: () => void; close: () => void; who: 
     </div>)}</nav>
     <div className="foot">
       {admin && me && <Link to="/admin/account" className="foot-link" onClick={close} title="Мой вход" {...on('/admin/account')}><Icon n="user" /><span className="t">{me.name}, {ROLES[me.role][0].toLowerCase()}</span></Link>}
-      {!admin && who?.email && <button className="foot-link" title="Log out" onClick={() => void api.signOut().then(() => location.assign('/'), e => say(e instanceof Error ? e.message : 'Could not log out'))}><Icon n="user" /><span className="t">Log out</span></button>}
+      {!admin && who?.email && <button className="foot-link" title="Log out" onClick={() => void api.signOut().then(() => { posthog.reset(); location.assign('/'); }, e => say(e instanceof Error ? e.message : 'Could not log out'))}><Icon n="user" /><span className="t">Log out</span></button>}
       {(admin || !who?.email) && <Link to={admin ? '/' : '/admin'} className="foot-link" onClick={close} title={admin ? 'В кабинет' : 'Admin'}><Icon n={admin ? 'store' : 'settings'} /><span className="t">{admin ? 'В кабинет' : 'Admin'}</span></Link>}
       <p className="where t">{api.showcase ? 'Demo, made-up data' : who?.email ?? (who?.hosted ? 'Owner account' : 'Running on your computer')}</p></div>
   </aside>;
@@ -66,7 +67,7 @@ export function App({ api, path, go, href }: { api: Api; path: string; go: (to: 
   const reload = useCallback(async () => { try { setMe(await api.admin.get('me')); setLost(''); } catch (e) { setLost(e instanceof Error ? e.message : 'Сервер не отвечает'); } }, [api]);
   useEffect(() => { if (admin && !me) void reload(); }, [admin, me, reload]);
   useEffect(() => { const f = () => void reload(); addEventListener('admin-out', f); return () => removeEventListener('admin-out', f); }, [reload]);
-  const [who, setWho] = useState<Who | null>(null); useEffect(() => { if (!admin && !who) api.account().then(setWho, () => {}); }, [api, admin, who]);
+  const [who, setWho] = useState<Who | null>(null); useEffect(() => { if (!admin && !who) api.account().then(w => { if (w.id) posthog.identify(w.id, { ...(w.email ? { email: w.email } : {}), ...(w.name ? { name: w.name } : {}) }); setWho(w); }, () => {}); }, [api, admin, who]);
   const ctx = useMemo(() => ({ api, path, go, href, say, seat: { me, error: lost, reload } }), [api, path, go, href, say, me, lost, reload]);
   return <Provider value={ctx}>
     <div className={`app${rail ? ' rail' : ''}${menu ? ' menu-open' : ''}`} onKeyDown={e => { if (e.key === 'Escape') setMenu(false); }}>

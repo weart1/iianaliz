@@ -18,7 +18,7 @@ export type Api = {
   consent: () => Promise<Views['consents']>; saveConsent: (allowed: boolean) => Promise<Views['consents']>;
   admin: { get: <K extends keyof Views>(view: K, params?: Record<string, string>) => Promise<Views[K]>; post: <T = unknown>(action: string, body?: object) => Promise<T> };
   /** Кто вошёл. На своём компьютере входа нет и почты тоже. */
-  account: () => Promise<{ email: string | null; hosted: boolean }>; signOut: () => Promise<unknown>; removeAccount: () => Promise<unknown>;
+  account: () => Promise<{ id: string | null; email: string | null; name: string | null; hosted: boolean }>; signOut: () => Promise<unknown>; removeAccount: () => Promise<unknown>;
   products: () => Promise<Cabinet>; addProduct: (name: string) => Promise<unknown>; pickProduct: (id: string) => Promise<unknown>; removeProduct: (id: string) => Promise<unknown>;
   analytics: () => Promise<Connection | null>; connect: (service: ServiceId, settings: Record<string, string>, secret: string) => Promise<Connection | null>; disconnect: () => Promise<unknown>; pages: () => Promise<PageRow[]>;
   billing: () => Promise<Billing>; buy: (plan: PaidPlan) => Promise<{ url: string | null }>; manage: () => Promise<{ url: string | null }>;
