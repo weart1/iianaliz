@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Views } from '../admin/shared';
+import { PLANS } from '../engine/plans';
 import type { Profile, Run } from '../engine/types';
 import { App } from './app';
 import type { Api } from './ctx';
@@ -21,7 +22,7 @@ const api: Api = {
   showcase: true, runs: async () => structuredClone(data.runs), run: find, profile: async () => data.profile,
   create: async b => ({ id: data.runs.find(r => 'demo' in b && r.kind === b.demo)?.id ?? data.runs[0].id }), createCreative: async () => stop(), retry: async id => ({ id }), remove: async () => {}, saveProfile: async () => {},
   decide: async (id, finding, status) => { const f = data.runs.find(r => r.id === id)?.result?.findings.find(f => f.id === finding); if (f) f.status = status; }, file: (id, n) => `shots/${id}/${n}`,
-  billing: async () => ({ on: false, sub: null }), buy: async () => stop(), manage: async () => stop(),
+  billing: async () => ({ on: false, sub: null, prices: { on: false, starter: PLANS.starter.price, pro: PLANS.pro.price, elite: PLANS.elite.price } }), buy: async () => stop(), manage: async () => stop(),
   products: async () => ({ items: [], current: '', plan: null }), addProduct: async () => stop(), pickProduct: async () => stop(), removeProduct: async () => stop(),
   analytics: async () => null, connect: async () => stop(), disconnect: async () => stop(), pages: async () => [],
   links: async () => ({ url: 'https://example.com/mcp', hosted: true, items: [] }), unlink: async () => stop(),

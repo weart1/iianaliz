@@ -8,8 +8,10 @@ import type { Api } from './ctx';
 const pack = (meta: object, files: Blob[]) => { const f = new FormData(); f.set('meta', JSON.stringify(meta)); files.forEach((b, i) => f.append('file', b, `frame-${i}.jpg`)); return f; };
 async function call<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
   let r: Response; try { r = await fetch(url, { method, headers: body === undefined || body instanceof FormData ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body) }); } catch { throw new Error('The server is not responding. Please try again in a minute'); }
-  const d = await r.json().catch(() => null); if (r.status === 401 && url.startsWith('/api/admin/')) dispatchEvent(new Event('admin-out')); else if (r.status === 401) location.assign('/login'); if (!r.ok) throw new Error(d?.error || 'The request did not work'); return d as T;
+  const d = await r.json().catch(() => null); if (r.status === 401 && url.startsWith('/api/admin/')) dispatchEvent(new Event('admin-out')); else if (r.status === 401) location.assign('/login'); if (d?.upgrade) await upgrade(); if (!r.ok) throw new Error(d?.error || 'The request did not work'); return d as T;
 }
+/** Бесплатные страницы кончились: открываем оплату Pro в Stripe. Если оплата недоступна, показываем тарифы. */
+async function upgrade() { const r = await call<{ url: string | null }>('/api/billing', 'POST', { plan: 'pro' }).catch(() => null); location.assign(r?.url ?? '/plan'); }
 const api: Api = {
   runs: () => call('/api/runs'), run: id => call(`/api/runs/${id}`), create: b => call('/api/runs', 'POST', b), createCreative: (meta, files) => call('/api/creatives', 'POST', pack(meta, files)),
   retry: id => call(`/api/runs/${id}`, 'POST', { action: 'retry' }), remove: id => call(`/api/runs/${id}`, 'DELETE'),

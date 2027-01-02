@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { PLANS, type PlanId } from '../engine/plans';
 import type { Profile } from '../engine/types';
-import { UserError } from '../engine/safety';
+import { NeedPlan, UserError } from '../engine/safety';
 import { plural } from '../engine/words';
 import { sql, tx, type Sql } from './db';
 import { SHOTS, consent } from './training';
@@ -56,7 +56,9 @@ export async function spend(product: string, run: string, pages: number) {
     if (pages && c.own >= plan.day) throw new UserError(`The ${plan.name} plan includes ${plan.day} analyses a day. Please try again tomorrow`);
     if (pages && plan.id === 'free' && await overBudget(q)) throw new UserError('Free analyses are paused until the 1st: too many people are using them this month. Ready-made samples still work');
     if (pages && await usedUsd(account, plan.once, q) >= plan.usd) throw new UserError(`You have reached the Claude limit of the ${plan.name} plan.${plan.once ? '' : ' It resets on the 1st.'} Write to us if you need more`);
-    const left = Math.max(0, plan.pages - await usedPages(account, plan.once, q)); if (pages > left) throw new UserError(`This needs ${plural(pages, 'page', 'pages')}, and you have ${left} left on the ${plan.name} plan.${plan.once ? '' : ' Your limit resets on the 1st.'}`);
+    const left = Math.max(0, plan.pages - await usedPages(account, plan.once, q));
+    if (pages && !left && plan.id === 'free') throw new NeedPlan(`You have used your ${plan.pages} free pages. Choose a plan on the Plan page to keep going`);
+    if (pages > left) throw new UserError(`This needs ${plural(pages, 'page', 'pages')}, and you have ${left} left on the ${plan.name} plan.${plan.once ? '' : ' Your limit resets on the 1st.'}`);
     await q('insert into starts(account_id,run_id,pages,own) values ($1,$2,$3,$4)', [account, run, pages, pages > 0]);
   });
 }

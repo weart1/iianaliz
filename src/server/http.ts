@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { UserError } from '../engine/safety';
+import { NeedPlan, UserError } from '../engine/safety';
 import { Denied } from './auth';
 
 export const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'cache-control': 'no-store' } });
@@ -10,6 +10,7 @@ export async function handle(fn: () => Promise<Response>) {
   try { return await fn(); }
   catch (e) {
     if (e instanceof Denied) { const r = fail(e.message, e.status); if (e.name === 'SignedOut') r.headers.set('set-cookie', 'upvertly_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'); return r; }
+    if (e instanceof NeedPlan) return json({ error: e.message, upgrade: true }, 402);
     if (e instanceof UserError) return fail(e.message);
     if (e instanceof z.ZodError || e instanceof SyntaxError) return fail('Please check the fields');
     console.error(e); return fail('Something went wrong on our side. Please try again', 500);

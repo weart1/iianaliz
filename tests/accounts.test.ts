@@ -70,7 +70,7 @@ describe('регистрация', () => {
   it('страницы считаются по тарифу, удаление их не возвращает, неудача возвращает', async () => {
     const go = (n: number) => hit('runs', 'POST', b, { kind: 'funnel', device: 'phone', steps: Array.from({ length: n }, (_, i) => ({ url: `https://firm.example/${i}` })) }), used = async () => (await (await hit('products', 'GET', b)).json()).plan.used;
     expect((await (await go(4)).json()).error).toContain('you have 3 left'); const { id } = await (await go(2)).json(); expect(await used()).toBe(2); await hit('run', 'DELETE', b, undefined, { id }); expect(await used()).toBe(2); expect((await go(2)).status).toBe(400);
-    const x = await (await go(1)).json(); expect(await used()).toBe(3); await (await import('../src/server/products')).refund(x.id); expect(await used()).toBe(2); await sql("update runs set state='failed'");
+    const x = await (await go(1)).json(); expect(await used()).toBe(3); await sql("update runs set state='failed'"); const over = await go(1); expect(over.status).toBe(402); expect(await over.json()).toEqual({ error: expect.stringContaining('3 free pages'), upgrade: true }); expect((await hit('runs', 'POST', b, { demo: 'quiz' })).status).toBe(201); await sql("update runs set state='failed'"); await (await import('../src/server/products')).refund(x.id); expect(await used()).toBe(2); await sql("update runs set state='failed'");
     await sql("update accounts set plan='pro' where email='bob@gmail.com'"); await sql("update starts set at = now() - interval '40 days'"); expect(await used()).toBe(0);
   });
   it('предел Claude и общий бюджет останавливают бесплатный тариф, учебные примеры работают', async () => {

@@ -30,14 +30,15 @@ beforeAll(async () => {
 afterAll(async () => { vi.unstubAllGlobals(); delete process.env.APP_HOST; delete process.env.STRIPE_SECRET_KEY; await rm(dir, { recursive: true, force: true }); });
 
 it('покупка ведёт на Stripe, тариф включается только после оплаты', async () => {
-  expect(await bill.billing(null)).toEqual({ on: false, sub: null }); expect(await bill.billing(me)).toEqual({ on: true, sub: null }); await expect(bill.buy(null, 'pro', SITE)).rejects.toThrow('not open');
-  expect((await bill.buy(me, 'pro', SITE)).url).toContain('checkout.stripe.com'); expect(prices[0]).toMatchObject({ unit_amount: '4900', currency: 'usd', 'recurring[interval]': 'month' }); expect(await plan()).toBe('free');
+  expect(await bill.billing(null)).toMatchObject({ on: false, sub: null }); expect(await bill.billing(me)).toMatchObject({ on: true, sub: null, prices: { pro: 49.99 } }); await expect(bill.buy(null, 'pro', SITE)).rejects.toThrow('not open');
+  expect((await bill.buy(me, 'pro', SITE)).url).toContain('checkout.stripe.com'); expect(prices[0]).toMatchObject({ unit_amount: '4999', currency: 'usd', 'recurring[interval]': 'month' }); expect(await plan()).toBe('free');
   await bill.buy(me, 'pro', SITE); expect(calls).toContain('POST checkout/sessions/cs_1/expire'); expect(calls.filter(c => c === 'POST webhook_endpoints')).toHaveLength(1); expect(prices).toHaveLength(1);
 });
-it('берём цены владельца по сумме, даже если порядок перепутан', async () => {
-  own = { price_1UtUDo3PkvihUffz8YpDHF40: 24900, price_1UtUEe3PkvihUffzEVLsZola: 4900, price_1UtUFC3PkvihUffzPzfTdJJw: 2900 }; const n = prices.length;
-  await bill.buy(me, 'starter', SITE); expect(bought).toBe('price_1UtUFC3PkvihUffzPzfTdJJw'); await bill.buy(me, 'elite', SITE); expect(bought).toBe('price_1UtUDo3PkvihUffz8YpDHF40'); expect(prices).toHaveLength(n); own = null;
-  add('sub_0', 'prod_VvKvyz8mppXnTZ'); subs[0].items.data[0].price.unit_amount = 2900; await ping(); expect(await plan()).toBe('starter'); subs.length = 0; await ping(); expect(await plan()).toBe('free');
+it('цены и суммы берём из Stripe, даже если порядок перепутан', async () => {
+  own = { price_1UtUDo3PkvihUffz8YpDHF40: 24999, price_1UtUEe3PkvihUffzEVLsZola: 4999, price_1UtUFC3PkvihUffzPzfTdJJw: 1999 }; const n = prices.length;
+  await bill.buy(me, 'starter', SITE); expect(bought).toBe('price_1UtUFC3PkvihUffzPzfTdJJw'); await bill.buy(me, 'elite', SITE); expect(bought).toBe('price_1UtUDo3PkvihUffz8YpDHF40'); expect(prices).toHaveLength(n);
+  process.env.STRIPE_SECRET_KEY = 'sk_test_y'; expect(await bill.prices()).toEqual({ on: true, starter: 19.99, pro: 49.99, elite: 249.99 }); process.env.STRIPE_SECRET_KEY = 'sk_test_x';
+  add('sub_0', 'prod_VvKvyz8mppXnTZ'); await ping(); expect(await plan()).toBe('starter'); subs.length = 0; own = null; await ping(); expect(await plan()).toBe('free');
 });
 it('об оплате сообщаем рекламе один раз и только с согласия', async () => {
   process.env.OPENAI_ADS_KEY = 'k'; const pay = (id: string) => { add(id, 'upvertly_pro'); Object.assign(subs[0].items.data[0].price, { unit_amount: 4900, currency: 'usd' }); }, end = async () => { subs.length = 0; await ping(); };

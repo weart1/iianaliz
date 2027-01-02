@@ -15,6 +15,8 @@ export function openIp(ip: string) {
 }
 
 export class UserError extends Error {}
+/** Бесплатные страницы кончились: браузер сам откроет оплату. */
+export class NeedPlan extends UserError {}
 
 /** Приводит ввод к обычному адресу или объясняет, что не так. */
 export function parseUrl(raw: string): URL {
