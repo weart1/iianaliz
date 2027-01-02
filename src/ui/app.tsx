@@ -5,6 +5,7 @@ import type { Kind } from '../engine/types';
 import { Provider, Link, useApp, type Api } from './ctx';
 import { Analytics, PlanPage, Products } from './cabinet';
 import { ClaudePage } from './claude';
+import { Feedback } from './feedback';
 import { Icon } from './icons';
 import { Home, NewRun } from './home';
 import { Report } from './report';
@@ -75,6 +76,7 @@ export function App({ api, path, go, href }: { api: Api; path: string; go: (to: 
       <Side fold={() => menu ? setMenu(false) : setRail(r => !r)} close={() => setMenu(false)} who={who} />
       <main className="main"><div className="scroll" ref={view} tabIndex={-1} id="view">{api.showcase && admin && <p className="demo-strip">Учебный пример: сайты, люди и оценки выдуманы</p>}<Route /></div></main>
     </div>
+    {!admin && who?.email && <Feedback />}
     <div role="status" aria-live="polite">{toast && <div className="toast">{toast}</div>}</div>
   </Provider>;
 }

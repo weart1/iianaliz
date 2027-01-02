@@ -49,6 +49,7 @@ export type Views = {
   consents: { allowed: boolean; at: string | null; history: { allowed: boolean; at: string }[]; examples: number; excluded: number; versions: number[] };
   journal: { id: number; at: string; who: string; role: string; action: string; detail: string }[];
   clients: { id: number; email: string; plan: PlanId; products: number; used: number; runs: number; createdAt: string; lastAt: string }[];
+  feedback: { id: number; email: string; plan: PlanId; want: string; improve: string; at: string }[];
   team: { id: number; login: string; name: string; role: Role; active: boolean; totp: boolean; temporary: boolean; createdAt: string; self: boolean }[];
 };
 export type SetRow = { id: number; total: number; sites: number; author: string; at: string; gone: number };

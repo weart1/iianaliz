@@ -22,6 +22,7 @@ export type Api = {
   products: () => Promise<Cabinet>; addProduct: (name: string) => Promise<unknown>; pickProduct: (id: string) => Promise<unknown>; removeProduct: (id: string) => Promise<unknown>;
   analytics: () => Promise<Connection | null>; connect: (service: ServiceId, settings: Record<string, string>, secret: string) => Promise<Connection | null>; disconnect: () => Promise<unknown>; pages: () => Promise<PageRow[]>;
   billing: () => Promise<Billing>; buy: (plan: PaidPlan) => Promise<{ url: string | null }>; manage: () => Promise<{ url: string | null }>;
+  feedback: () => Promise<{ ask: boolean }>; sendFeedback: (want: string, improve: string) => Promise<unknown>; skipFeedback: () => Promise<unknown>;
   links: () => Promise<Links>; unlink: (id: number) => Promise<unknown>;
   /** Витрина: готовые примеры без сервера. */
   showcase?: boolean;

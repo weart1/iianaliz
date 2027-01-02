@@ -193,3 +193,10 @@ pre{margin:0;padding:17px 20px;border-radius:14px;background:#0f0f0f;color:#e9e9
 
 .bill{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px}.bill p{margin:0}.plans .buy{margin-top:16px;justify-self:start;align-self:end}
 .plans .pro .buy{background:#fff;color:#0a0a0a}.plans>section:not(.pro){display:flex;flex-direction:column}.plans>section:not(.pro) .buy{margin-top:auto;align-self:flex-start}.plans>section:not(.pro) .oks{margin-bottom:18px}
+
+/* Просьба об отзыве */
+.fbk{width:min(480px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;position:fixed;inset:0;height:fit-content;margin:auto;padding:24px;border:0;border-radius:20px;background:var(--surface);color:inherit;box-shadow:0 24px 70px rgb(0 0 0 / .3)}
+.fbk::backdrop{background:rgb(10 10 10 / .45)}
+.fbk form{display:grid;gap:16px}.fbk h2{font-size:20px;letter-spacing:-.02em}.fbk form>p{margin-top:-8px}
+.fbk textarea{width:100%;resize:vertical}.fbk-row{display:flex;justify-content:flex-end;gap:8px}
+.fbk label{display:grid;gap:6px;font-weight:500}.fbk textarea{font-weight:400}

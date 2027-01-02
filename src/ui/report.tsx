@@ -14,6 +14,7 @@ const REASONS = ['The analysis is wrong', 'Not our style', 'Already fixed'];
 
 export function Report({ id }: { id: string }) {
   const { api, go, say } = useApp(), q = useData(() => api.run(id), `run-${id}`, r => r.state === 'queued' || r.state === 'running' ? 900 : false), run = q.data;
+  const ready = run?.state === 'done'; useEffect(() => { if (ready) dispatchEvent(new Event('run-done')); }, [ready]);
   if (q.error && !run) return <div className="wrap"><h1 className="page-title">The analysis did not open</h1><p className="muted gap">{q.error}</p><Link to="/runs" className="btn">All analyses</Link></div>;
   if (!run) return <div className="wrap"><p className="muted load">Loading</p></div>;
   const act = async (fn: () => Promise<unknown>, after: () => void) => { try { await fn(); after(); } catch (e) { say(e instanceof Error ? e.message : 'Something went wrong'); } };

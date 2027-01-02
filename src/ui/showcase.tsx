@@ -25,6 +25,7 @@ const api: Api = {
   billing: async () => ({ on: false, sub: null, prices: { on: false, starter: PLANS.starter.price, pro: PLANS.pro.price, elite: PLANS.elite.price } }), buy: async () => stop(), manage: async () => stop(),
   products: async () => ({ items: [], current: '', plan: null }), addProduct: async () => stop(), pickProduct: async () => stop(), removeProduct: async () => stop(),
   analytics: async () => null, connect: async () => stop(), disconnect: async () => stop(), pages: async () => [],
+  feedback: async () => ({ ask: false }), sendFeedback: async () => stop(), skipFeedback: async () => {},
   links: async () => ({ url: 'https://example.com/mcp', hosted: true, items: [] }), unlink: async () => stop(),
   account: async () => ({ email: null, hosted: false }), signOut: async () => {}, removeAccount: async () => {},
   consent: async () => structuredClone(data.admin.consents), saveConsent: async () => stop(),

@@ -63,3 +63,5 @@ select.inline{height:32px;width:auto;margin-block:-6px;border-radius:var(--r-pil
 td .acts{white-space:nowrap}.ph>.switch{align-self:flex-start;margin-top:2px}.ph:has(>.switch){flex-wrap:nowrap}.ph:has(>.switch)+p{margin-top:8px}
 @media(max-width:820px){td:first-child:has(.line){min-width:210px}}
 @media(max-width:820px){.toast{width:calc(100% - 32px);max-width:420px;border-radius:16px;text-align:center}}
+
+.said{white-space:pre-wrap;overflow-wrap:anywhere}

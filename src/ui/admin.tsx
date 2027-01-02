@@ -10,7 +10,7 @@ export type Nav = [string, string, IconName, [string, string][]?, Perm?];
 export const ADMIN_NAV: Nav[] = [
   ['/admin', 'Обзор', 'home'], ['/admin/runs', 'Анализы', 'inbox'], ['/admin/review', 'Проверка', 'eye', undefined, 'review'],
   ['/admin/training', 'Дообучение', 'cap', [['/admin/examples', 'Примеры'], ['/admin/versions', 'Версии']], 'examples'],
-  ['/admin/facts', 'База знаний', 'book'], ['/admin/consents', 'Согласия', 'shield', undefined, 'consents'], ['/admin/journal', 'Журнал', 'scroll', undefined, 'journal'], ['/admin/clients', 'Клиенты', 'store', undefined, 'team'], ['/admin/team', 'Команда', 'users', undefined, 'team']
+  ['/admin/facts', 'База знаний', 'book'], ['/admin/consents', 'Согласия', 'shield', undefined, 'consents'], ['/admin/journal', 'Журнал', 'scroll', undefined, 'journal'], ['/admin/clients', 'Клиенты', 'store', undefined, 'team'], ['/admin/feedback', 'Отзывы', 'bulb', undefined, 'team'], ['/admin/team', 'Команда', 'users', undefined, 'team']
 ];
 
 export function Admin({ page }: { page: string }) {
@@ -33,6 +33,7 @@ export function Admin({ page }: { page: string }) {
   if (page === 'consents') return <Consents />;
   if (page === 'journal') return <Journal />;
   if (page === 'clients') return <Clients />;
+  if (page === 'feedback') return <Feedbacks />;
   if (page === 'team') return <Team />;
   if (page === 'account') return <Account />;
   return <div className="wrap"><h1 className="page-title">Такого раздела нет</h1><Link to="/admin" className="btn">К обзору</Link></div>;
@@ -130,6 +131,11 @@ function Team() {
     {q.data.filter(m => m.active && can(m.role, 'review')).length < 2 && <p className="notice"><Icon n="bulb" />Добавьте второго эксперта: примеры, в которых сошлись двое, надёжнее. Пока вы один, каждый совет придётся подтвердить ещё раз через сутки.</p>}</div>;
 }
 
+function Feedbacks() {
+  const { api } = useApp(), q = useData(() => api.admin.get('feedback'), 'feedback');
+  return <div className="wrap"><h1 className="page-title">Отзывы</h1>{q.error && <p className="err">{q.error}</p>}{q.data && !q.data.length && <p className="card pad muted">Отзывов пока нет. Окно с вопросами появляется у клиента после двух готовых анализов.</p>}
+    {q.data?.map(f => <section key={f.id} className="card pad gap"><p className="muted">{f.email}, {PLANS[f.plan].name}, {new Date(f.at).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</p>{f.want && <div><h2 className="h3">Что хочет видеть</h2><p className="said">{f.want}</p></div>}{f.improve && <div><h2 className="h3">Что улучшить</h2><p className="said">{f.improve}</p></div>}</section>)}</div>;
+}
 function Clients() {
   const { api } = useApp(), q = useData(() => api.admin.get('clients'), 'clients'), { busy, run } = useAct();
   return <div className="wrap wide"><h1 className="page-title">Клиенты</h1>{q.error && <p className="err">{q.error}</p>}{q.data && (!q.data.length ? <p className="card pad muted">Пока никто не зарегистрировался.</p> : <div className="card tw"><table><thead><tr><th>Почта</th><th>Тариф</th><th className="r">Страниц</th><th className="r">Продуктов</th><th className="r">Анализов</th><th>Последний вход</th></tr></thead><tbody>{q.data.map(c => <tr key={c.id}><td>{c.email}</td><td><select aria-label={`Тариф клиента ${c.email}`} value={c.plan} disabled={!!busy} onChange={e => { const plan = e.target.value as PlanId; void run(`c${c.id}`, async () => { await api.admin.post('client-plan', { id: c.id, plan }); q.reload(); }, `Тариф изменён на ${PLANS[plan].name}`); }}>{Object.values(PLANS).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></td><td className="r">{c.used} из {PLANS[c.plan].pages}</td><td className="r">{c.products} из {PLANS[c.plan].products}</td><td className="r">{c.runs}</td><td className="muted nw">{when(c.lastAt)}</td></tr>)}</tbody></table></div>)}<p className="muted foot-note">Оплаты на сайте пока нет, поэтому тариф меняете вы.</p></div>;
