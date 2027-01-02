@@ -31,7 +31,7 @@ type QRow = { id: string; kind: Kind; steps: { url: string }[]; country: string;
 type QItem = Views['queue']['items'][number] & { rank: number; rule: string };
 /** Очередь проверки. Чужих оценок здесь нет: видно только, почему совет стоит посмотреть первым. */
 async function queue(me: Me) {
-  const runs = await sql<QRow>(`select id, kind, steps, coalesce(profile->>'country','') as country, result from runs where state='done' and not demo and ${tr.OPEN} order by created_at desc limit 300`), solo = await tr.reviewers() < 2;
+  const runs = await sql<QRow>(`select id, kind, steps, coalesce(profile->>'country','') as country, result from runs where state='done' and not demo and kind<>'creative' and ${tr.OPEN} order by created_at desc limit 300`), solo = await tr.reviewers() < 2;
   const all = await sql<tr.ReviewRow>('select * from reviews order by id'), by = new Map<string, tr.ReviewRow[]>(); for (const r of all) { const k = `${r.run_id} ${r.key}`; by.set(k, [...by.get(k) ?? [], r]); }
   const said = new Map((await sql<{ run_id: string; finding_id: string; status: string; reason: string | null }>('select distinct on (run_id, finding_id) run_id, finding_id, status, reason from decisions order by run_id, finding_id, id desc')).map(d => [`${d.run_id} ${d.finding_id}`, d]));
   const land = new Map((await sql<{ country: string; n: number }>('select country, count(*)::int as n from examples where not excluded group by country')).map(c => [c.country, c.n])), perRule = new Map<string, number>(); for (const r of all) { const k = r.key.split('@')[0]; perRule.set(k, (perRule.get(k) ?? 0) + 1); }

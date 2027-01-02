@@ -6,7 +6,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { analyze } from '../src/engine/analyze';
 import { Live, closeBrowser, openContext, paints } from '../src/engine/capture';
 import { DEMOS, DEMO_PROFILE } from '../src/engine/demo';
-import type { Kind, Result, Shot } from '../src/engine/types';
+import type { PageKind as Kind, Result, Shot } from '../src/engine/types';
 
 // Настоящий браузер на учебных страницах: проверяем не только список советов, но и сами снимки.
 let dir = ''; const got = {} as Record<Kind, Result>;

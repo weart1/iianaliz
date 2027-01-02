@@ -16,7 +16,9 @@ export async function proxy(req: NextRequest) {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
     const o = req.headers.get('origin'); let same = false; try { same = !!o && new URL(o).host === host; } catch {}
     if (!same) return no('The request came from another site');
-    if (req.method !== 'DELETE' && !req.headers.get('content-type')?.startsWith('application/json')) return no('JSON is required');
+    // Файлы принимает только загрузка креатива. Источник запроса уже проверен строкой выше.
+    const type = req.headers.get('content-type') ?? '', file = req.nextUrl.pathname === '/api/creatives' && type.startsWith('multipart/form-data');
+    if (req.method !== 'DELETE' && !file && !type.startsWith('application/json')) return no('JSON is required');
   }
   const p = req.nextUrl.pathname; if (p === '/login') return page('login.html');
   // На открытом адресе без входа видны только главная и вход. Настоящая проверка сеанса идёт в каждом запросе к данным.

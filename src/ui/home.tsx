@@ -1,32 +1,40 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import type { Device, Kind, Run, StepInput } from '../engine/types';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import type { Device, Kind, PageKind, Run, StepInput } from '../engine/types';
 import { SERVICES } from '../engine/traffic';
 import { KIND, Link, adviceWord, useApp, useData, when } from './ctx';
+import { NewCreative } from './creative';
 import { Icon } from './icons';
 import { Flag } from './picker';
 import { placeOf } from './places';
 import { Voice } from './voice';
 
-const ABOUT: Record<Kind, [string, string]> = {
+const ABOUT: Record<PageKind, [string, string]> = {
   landing: ['Explain the page', 'Where people come from, what they should do and what happens next. For example: ads lead here, people leave a request, a manager calls and sells the course.'],
   quiz: ['Explain the quiz', 'Who takes it, why you ask these questions and what people get at the end. For example: we match skincare, and a manager builds a set from the answers.'],
   funnel: ['Explain the funnel', 'Where people come from, what each step is for, where you make money and what is done on purpose. For example: the first step sells a trial set almost at cost, and we earn on the subscription.']
 };
 const blank = (title = ''): StepInput => ({ title, url: '', visits: null });
-const START: Record<Kind, () => StepInput[]> = { landing: () => [blank()], quiz: () => [blank()], funnel: () => [blank('Landing page'), blank('Product'), blank('Checkout'), blank('Order')] };
-const HINT: Record<Kind, string> = {
+const START: Record<PageKind, () => StepInput[]> = { landing: () => [blank()], quiz: () => [blank()], funnel: () => [blank('Landing page'), blank('Product'), blank('Checkout'), blank('Order')] };
+const HINT: Record<PageKind, string> = {
   landing: 'We capture the whole page, find the weak spots and show how to fix them.',
   quiz: 'We go through the questions like a regular visitor. We never fill in contacts or submit forms.',
   funnel: 'Add the pages in order and how many people reach each one. We find where you lose the most.'
 };
 
 export function NewRun({ kind: first = 'landing' }: { kind?: Kind }) {
-  const { api, go, say } = useApp(), [kind, setKind] = useState<Kind>(first), [device, setDevice] = useState<Device>('phone'), [steps, setSteps] = useState(START[first]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [about, setAbout] = useState('');
+  const [kind, setKind] = useState<Kind>(first);
+  const head = <div className="seg" role="group" aria-label="What to analyze">{(Object.keys(KIND) as Kind[]).map(k => <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>{KIND[k]}</button>)}</div>;
+  return kind === 'creative' ? <NewCreative head={head} /> : <NewPage kind={kind} head={head} />;
+}
+
+function NewPage({ kind, head }: { kind: PageKind; head: ReactNode }) {
+  const { api, go, say } = useApp(), [device, setDevice] = useState<Device>('phone'), [steps, setSteps] = useState(START[kind]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [about, setAbout] = useState('');
   const profile = useData(api.profile, 'profile').data, place = placeOf(profile?.country ?? '');
   const source = useData(async () => ({ now: await api.analytics() }), 'analytics').data?.now, own = steps.some(s => s.visits !== null), ph = source && !own ? 'automatic' : 'number';
   // Ссылка из списка страниц аналитики.
   useEffect(() => { const u = new URLSearchParams(location.search).get('url'); if (u) setSteps(s => s.map((x, i) => i ? x : { ...x, url: u })); }, []);
-  const pick = (k: Kind) => { setKind(k); setError(''); setSteps(s => { const n = START[k](); n[0].url = s[0].url; return n; }); };
+  // Ссылка остаётся при переходе между лендингом, квизом и воронкой.
+  const was = useRef(kind); useEffect(() => { if (was.current === kind) return; was.current = kind; setError(''); setSteps(s => { const n = START[kind](); n[0].url = s[0].url; return n; }); }, [kind]);
   const edit = (i: number, p: Partial<StepInput>) => setSteps(s => s.map((x, j) => j === i ? { ...x, ...p } : x));
   const submit = async (e: FormEvent) => {
     e.preventDefault(); if (api.showcase) return say('The demo shows ready-made samples. Sign up to analyze your own pages');
@@ -36,7 +44,7 @@ export function NewRun({ kind: first = 'landing' }: { kind?: Kind }) {
     catch (x) { setError(x instanceof Error ? x.message : 'Could not start the analysis'); setBusy(false); }
   };
   return <form className="card new" onSubmit={submit}>
-    <div className="seg" role="group" aria-label="What to analyze">{(Object.keys(KIND) as Kind[]).map(k => <button key={k} type="button" aria-pressed={kind === k} onClick={() => pick(k)}>{KIND[k]}</button>)}</div>
+    {head}
     <p className="muted hint">{HINT[kind]}</p>
     {kind !== 'funnel'
       ? <input className="url" inputMode="url" autoComplete="url" aria-label="Page link" placeholder="Paste a link to your page" value={steps[0].url} onChange={e => edit(0, { url: e.target.value })} />
@@ -58,7 +66,7 @@ export function NewRun({ kind: first = 'landing' }: { kind?: Kind }) {
   </form>;
 }
 
-const EX: [Kind, string, string][] = [['landing', 'Landing page analysis', 'A vague headline, a hidden button, a long form.'], ['quiz', 'Quiz analysis', 'Extra questions and contacts before the result.'], ['funnel', 'Funnel analysis', 'Where people leave and how many orders you could win back.']];
+const EX: [Kind, string, string][] = [['landing', 'Landing page analysis', 'A vague headline, a hidden button, a long form.'], ['quiz', 'Quiz analysis', 'Extra questions and contacts before the result.'], ['funnel', 'Funnel analysis', 'Where people leave and how many orders you could win back.'], ['creative', 'Ad analysis', 'Who the ad attracts, how strong it is and what to change.']];
 
 export function Home() {
   const { api, go, say } = useApp(), runs = useData(api.runs, 'runs', r => r.some(x => x.state === 'queued' || x.state === 'running') ? 2000 : false), [busy, setBusy] = useState<Kind | null>(null);
@@ -89,6 +97,7 @@ function Pic({ kind }: { kind: Kind }) {
     {kind === 'landing' && [0, 1].map(i => <g key={i} transform={`translate(${i ? 178 : 44} 24)`}><rect width="104" height="150" rx="12" fill="#fff" stroke="#dcdcdc" /><rect x="14" y="18" width={i ? 74 : 60} height="9" rx="4.5" fill={ink} /><rect x="14" y="34" width="50" height="6" rx="3" fill={soft} />{i ? <rect x="14" y="52" width="58" height="19" rx="9.5" fill={blue} /> : <rect x="12" y="52" width="80" height="34" rx="7" fill="none" stroke={red} strokeWidth="2" strokeDasharray="5 4" />}<rect x="14" y="98" width="76" height="40" rx="8" fill="#efefef" /></g>)}
     {kind === 'landing' && <path d="M156 80h14m-5-5 5 5-5 5" stroke={ink} strokeWidth="2.200" fill="none" strokeLinecap="round" strokeLinejoin="round" />}
     {kind === 'quiz' && [0, 1, 2].map(i => <g key={i} transform={`translate(${36 + i * 88} 26)`} opacity={i === 1 ? .55 : 1}><rect width="76" height="112" rx="12" fill="#fff" stroke={i === 1 ? red : '#dcdcdc'} strokeWidth={i === 1 ? 2 : 1} /><rect x="12" y="16" width="46" height="8" rx="4" fill={ink} />{[0, 1, 2].map(j => <rect key={j} x="12" y={36 + j * 22} width="52" height="15" rx="7.5" fill={i === 2 && !j ? blue : '#efefef'} />)}{i === 1 && <path d="M10 100 66 12" stroke={red} strokeWidth="2.400" />}</g>)}
+    {kind === 'creative' && <><rect x="44" y="22" width="106" height="132" rx="12" fill="#fff" stroke="#dcdcdc" /><rect x="58" y="38" width="66" height="9" rx="4.5" fill={ink} /><rect x="56" y="60" width="82" height="58" rx="8" fill="none" stroke={red} strokeWidth="2" strokeDasharray="5 4" /><circle cx="97" cy="83" r="11" fill={soft} /><path d="M76 112a21 17 0 0 1 42 0" fill={soft} /><rect x="58" y="130" width="48" height="10" rx="5" fill={soft} />{[22, 48, 76, 52, 28, 12].map((h, i) => <rect key={i} x={176 + i * 19} y={132 - h} width="14" height={h} rx="4" fill={blue} opacity={i === 2 ? 1 : .42} />)}<rect x="176" y="138" width="109" height="2" fill={soft} /></>}
     {kind === 'funnel' && [236, 150, 58, 26].map((w, i) => <g key={i} transform={`translate(44 ${24 + i * 30})`}><rect width="236" height="20" rx="4" fill="#ececec" /><rect width={w} height="20" rx="4" fill={i === 2 ? red : blue} /></g>)}
   </svg></span>;
 }

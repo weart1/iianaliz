@@ -7,6 +7,7 @@ import type { Views } from '../admin/shared';
 export type Api = {
   runs: () => Promise<Run[]>; run: (id: string) => Promise<Run>;
   create: (b: RunInput | { demo: Kind }) => Promise<{ id: string }>;
+  createCreative: (meta: object, files: Blob[]) => Promise<{ id: string }>;
   /** Возвращает номер разбора: уже оценённый не перезаписывается, вместо него запускается новый. */
   retry: (id: string) => Promise<{ id: string }>; remove: (id: string) => Promise<unknown>;
   decide: (id: string, finding: string, status: Status, reason?: string | null) => Promise<unknown>;
@@ -53,7 +54,7 @@ export function useData<T>(load: () => Promise<T>, key: string, every?: (d: T) =
   return { ...state, reload: useCallback(() => bump(n => n + 1), []), set: useCallback((f: (d: T) => T) => set(s => s.data ? { ...s, data: f(s.data) } : s), []) };
 }
 
-export const KIND: Record<Kind, string> = { landing: 'Landing page', quiz: 'Quiz', funnel: 'Funnel' };
+export const KIND: Record<Kind, string> = { landing: 'Landing page', quiz: 'Quiz', funnel: 'Funnel', creative: 'Ad creative' };
 export const LEVEL = { high: 'High impact', medium: 'Medium impact', low: 'Low impact' } as const;
 export const CERT = { fact: ['Fact', 'Measured on the page'], inference: ['Inference', 'Follows from measurements'], hypothesis: ['Hypothesis', 'Run a test: sites differ'] } as const;
 export const when = (iso: string) => new Date(iso).toLocaleString('en-US', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });

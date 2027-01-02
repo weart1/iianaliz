@@ -8,7 +8,7 @@ import type { Api } from './ctx';
 // Витрина: те же экраны и настоящие результаты движка, но без сервера. Решения живут до перезагрузки страницы.
 type Admin = Omit<Views, 'task'> & { tasks: Record<string, Views['task']> };
 const data = JSON.parse(document.getElementById('data')!.textContent!) as { runs: Run[]; profile: Profile; admin: Admin };
-const find = async (id: string) => { const r = data.runs.find(r => r.id === id); if (!r) throw new Error('The demo has only three sample analyses: a landing page, a quiz and a funnel'); return structuredClone(r); };
+const find = async (id: string) => { const r = data.runs.find(r => r.id === id); if (!r) throw new Error('The demo has only four sample analyses: a landing page, a quiz, a funnel and an ad'); return structuredClone(r); };
 const graded = new Set<string>(), left = () => data.admin.queue.items.filter(i => !graded.has(`${i.run} ${i.key}`));
 const stop = () => { throw new Error('This is a demo, nothing changes here. The button works in the real product'); };
 const view = async (name: keyof Views, p: Record<string, string> = {}): Promise<unknown> => {
@@ -19,7 +19,7 @@ const view = async (name: keyof Views, p: Record<string, string> = {}): Promise<
 };
 const api: Api = {
   showcase: true, runs: async () => structuredClone(data.runs), run: find, profile: async () => data.profile,
-  create: async b => ({ id: data.runs.find(r => 'demo' in b && r.kind === b.demo)?.id ?? data.runs[0].id }), retry: async id => ({ id }), remove: async () => {}, saveProfile: async () => {},
+  create: async b => ({ id: data.runs.find(r => 'demo' in b && r.kind === b.demo)?.id ?? data.runs[0].id }), createCreative: async () => stop(), retry: async id => ({ id }), remove: async () => {}, saveProfile: async () => {},
   decide: async (id, finding, status) => { const f = data.runs.find(r => r.id === id)?.result?.findings.find(f => f.id === finding); if (f) f.status = status; }, file: (id, n) => `shots/${id}/${n}`,
   products: async () => ({ items: [], current: '', plan: null }), addProduct: async () => stop(), pickProduct: async () => stop(), removeProduct: async () => stop(),
   analytics: async () => null, connect: async () => stop(), disconnect: async () => stop(), pages: async () => [],

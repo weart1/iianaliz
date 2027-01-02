@@ -12,7 +12,7 @@ import { ROLES, can, type Views } from '../admin/shared';
 
 const NAV: Nav[] = [
   ['/', 'Home', 'home'],
-  ['/runs', 'Analyses', 'inbox', [['/runs/landing', 'Landing pages'], ['/runs/quiz', 'Quizzes'], ['/runs/funnel', 'Funnels']]],
+  ['/runs', 'Analyses', 'inbox', [['/runs/landing', 'Landing pages'], ['/runs/quiz', 'Quizzes'], ['/runs/funnel', 'Funnels'], ['/runs/creative', 'Ad creatives']]],
   ['/ideas', 'Suggestions', 'bulb'], ['/briefs', 'Briefs', 'file'], ['/market', 'Market & product', 'globe'], ['/analytics', 'Analytics', 'gauge'], ['/plan', 'Plan', 'coins'], ['/privacy', 'Data & privacy', 'shield']
 ];
 const Mark = () => <svg className="mark" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#29a5db" /><path d="M8 19v-5M14 19V9M20 19v-7" stroke="#fff" strokeWidth="3.2" strokeLinecap="round" /></svg>;
@@ -40,7 +40,7 @@ function Side({ fold, close, who }: { fold: () => void; close: () => void; who: 
 function Route() {
   const { path } = useApp(), [a = '', b = ''] = path.split('/').filter(Boolean);
   if (!a) return <Home />;
-  if (a === 'new') return <div className="wrap narrow"><h1 className="page-title">New analysis</h1><NewRun key={b} kind={(['landing', 'quiz', 'funnel'].includes(b) ? b : 'landing') as Kind} /></div>;
+  if (a === 'new') return <div className="wrap narrow"><h1 className="page-title">New analysis</h1><NewRun key={b} kind={(['landing', 'quiz', 'funnel', 'creative'].includes(b) ? b : 'landing') as Kind} /></div>;
   if (a === 'runs') return <Runs kind={b as Kind | ''} />;
   if (a === 'run' && b) return <Report key={b} id={b} />;
   if (a === 'ideas') return <Ideas />;

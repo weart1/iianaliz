@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Finding, Run, Screen, Shot, Status } from '../engine/types';
 import { FEW, drops, gain, worstStep } from '../engine/funnel';
+import { SPOTS } from '../engine/spots';
 import { cash, num, plural } from '../engine/words';
 import { CERT, KIND, LEVEL, Link, adviceWord, useApp, useData, when } from './ctx';
 import { TrafficCard } from './cabinet';
+import { CreativeBody } from './creative';
 import { Icon } from './icons';
 
 type Decide = (f: Finding, s: Status, reason?: string) => void;
@@ -21,12 +23,12 @@ export function Report({ id }: { id: string }) {
   const taken = run.result?.findings.filter(f => f.status === 'accepted' || f.status === 'done').length ?? 0;
   return <div className="wrap rep">
     <header className="rh"><div><Link to={`/runs/${run.kind}`} className="back"><Icon n="left" />Analyses</Link><h1>{run.title}</h1>
-      <p className="meta"><span className="pill">{KIND[run.kind]}</span><span className="pill">{run.device === 'phone' ? 'Phone' : 'Desktop'}</span>{run.demo && <span className="pill blue">Sample, made-up data</span>}<span className="muted">{when(run.createdAt)}</span></p></div>
+      <p className="meta"><span className="pill">{KIND[run.kind]}</span>{run.result?.creative ? <span className="pill">{SPOTS[run.result.creative.input.spot].name}</span> : run.kind !== 'creative' && <span className="pill">{run.device === 'phone' ? 'Phone' : 'Desktop'}</span>}{run.demo && <span className="pill blue">Sample, made-up data</span>}<span className="muted">{when(run.createdAt)}</span></p></div>
       <div className="acts">{!api.showcase && (run.state === 'done' || run.state === 'failed') && <><button className="btn" onClick={() => void act(async () => { const r = await api.retry(id); if (r.id !== id) go(`/run/${r.id}`); }, q.reload)}><Icon n="history" />Run again</button><button className="btn icon" aria-label="Delete the analysis" onClick={() => { if (confirm('Delete this analysis and its screenshots?')) void act(() => api.remove(id), () => go('/runs')); }}><Icon n="trash" /></button></>}
         {run.state === 'done' && (taken ? <Link to={`/brief/${id}`} className="btn primary"><Icon n="file" />Brief: {taken}</Link> : <button className="btn primary" disabled title="Add suggestions to the brief first"><Icon n="file" />Brief is empty</button>)}</div></header>
     {run.state === 'failed' && <section className="card pad fail"><h2>The analysis failed</h2><p>{run.error}</p></section>}
     {(run.state === 'queued' || run.state === 'running') && <section className="card pad work" aria-live="polite"><h2>{run.stage || 'Analyzing'}</h2><p className="muted">This usually takes less than a minute. You can close the page, the analysis will go on.</p><div className="track"><span /></div></section>}
-    {run.state === 'done' && run.result && <Body run={run} decide={decide} />}
+    {run.state === 'done' && run.result && (run.result.creative ? <CreativeBody run={run} decide={decide} /> : <Body run={run} decide={decide} />)}
   </div>;
 }
 
@@ -59,7 +61,7 @@ function Body({ run, decide }: { run: Run; decide: Decide }) {
 }
 
 /** Снимок страницы целиком. Номера совпадают с карточками справа. */
-function PageMap({ run, page, active, pick }: { run: Run; page: Screen; active: string; pick: (f: Finding) => void }) {
+export function PageMap({ run, page, active, pick }: { run: Run; page: Screen; active: string; pick: (f: Finding) => void }) {
   const { api } = useApp(), box = useRef<HTMLDivElement>(null), mine = run.result!.findings.filter(f => f.screen === page.n), cur = mine.find(f => f.id === active);
   useEffect(() => { const b = box.current; if (b && cur && page.w) b.scrollTo({ top: Math.max(0, cur.box.y * b.clientWidth / page.w - 90), behavior: 'smooth' }); }, [cur, page]);
   const spots: { f: Finding; x: number; y: number }[] = [];
@@ -67,7 +69,7 @@ function PageMap({ run, page, active, pick }: { run: Run; page: Screen; active: 
   return <aside className="map card"><div className="mh"><b>{page.title}</b><span className="muted">{adviceWord(mine.length)}</span></div>
     {page.file ? <div className="mv" ref={box} tabIndex={0} aria-label={`Screenshot: ${page.title}`}><div className="mi"><img src={api.file(run.id, page.file)} width={page.w} height={page.h} alt={`Screenshot of “${page.title}”`} />
       {cur && <i className="hl" style={{ left: `${cur.box.x / page.w * 100}%`, top: `${cur.box.y / page.h * 100}%`, width: `${cur.box.w / page.w * 100}%`, height: `${Math.min(cur.box.h, page.h - cur.box.y) / page.h * 100}%` }} />}
-      {spots.map(({ f, x, y }) => <button key={f.id} className={`pin${f.id === active ? ' on' : ''}`} style={{ left: 8 + x * 30, top: `calc(${y}% + 6px)` }} aria-label={`Suggestion ${f.n}: ${f.title}`} onClick={() => pick(f)}>{f.n}</button>)}</div></div>
+      {spots.map(({ f, x, y }) => <button key={f.id} className={`pin${f.id === active ? ' on' : ''}`} style={run.kind === 'creative' ? { left: `clamp(4px, calc(${(f.box.x + f.box.w) / page.w * 100}% - ${13 + x * 30}px), calc(100% - 30px))`, top: `clamp(4px, calc(${f.box.y / page.h * 100}% - 13px), calc(100% - 30px))` } : { left: 8 + x * 30, top: `calc(${y}% + 6px)` }} aria-label={`Suggestion ${f.n}: ${f.title}`} onClick={() => pick(f)}>{f.n}</button>)}</div></div>
       : <p className="muted pad">This step has no link, so there is no screenshot.</p>}</aside>;
 }
 
@@ -78,28 +80,30 @@ export function Pic({ run, shot, kind, label, open }: { run: { id: string }; sho
 }
 const goodLabel = (f: Finding) => f.skipTo !== undefined ? 'Straight to the next screen' : f.after && !f.after.marks.length ? 'Extras removed' : '';
 
-export function Pair({ run, f, open }: { run: { id: string }; f: Finding; open?: () => void }) {
+export function Pair({ run, f, open }: { run: { id: string; kind?: Run['kind'] }; f: Finding; open?: () => void }) {
+  // Новый креатив мы не рисуем: показываем только место, а что сделать, написано ниже.
+  if (run.kind === 'creative') return <div className="one"><Pic run={run} shot={f.before} kind="bad" label={f.title} open={open} /></div>;
   return <div className={`pair${f.before.w > 500 ? ' wide' : ''}`}>
     <figure className="bad"><figcaption><Icon n="x" />Now</figcaption><Pic run={run} shot={f.before} kind="bad" label={`Now: ${f.title}`} open={open} /></figure>
     <figure className="good"><figcaption><Icon n="check" />Better{goodLabel(f) && <span>{goodLabel(f)}</span>}</figcaption>{f.after ? <Pic run={run} shot={f.after} kind="good" label={`Better: ${f.replace}`} open={open} /> : <div className="noshot"><p><b>We need your data</b>We don’t draw this one, so as not to make anything up. What to do is described below.</p></div>}</figure></div>;
 }
 
-function Card({ run, f, decide, zoom, many }: { run: Run; f: Finding; decide: Decide; zoom: () => void; many: boolean }) {
-  const [asked, setAsked] = useState(false), cert = CERT[f.certainty], page = run.result!.screens[f.screen];
+export function Card({ run, f, decide, zoom, many }: { run: Run; f: Finding; decide: Decide; zoom: () => void; many: boolean }) {
+  const [asked, setAsked] = useState(false), cert = CERT[f.certainty], ad = run.kind === 'creative', page = run.result!.screens[f.screen];
   if (f.status === 'dismissed') return <article id={`f-${f.id}`} className="card off"><span className="pin">{f.n}</span><span><b>{f.title}</b>{asked ? <small className="why-not">Why? {REASONS.map(r => <button key={r} className="btn" onClick={() => { decide(f, 'dismissed', r); setAsked(false); }}>{r}</button>)}</small> : <small>Marked as not relevant</small>}</span><button className="btn" onClick={() => decide(f, 'new')}>Bring back</button></article>;
   const taken = f.status === 'accepted' || f.status === 'done';
-  return <article id={`f-${f.id}`} className={`card adv${taken ? ' taken' : ''}`}>
+  return <article id={`f-${f.id}`} className={`card adv${taken ? ' taken' : ''}${ad ? ' ad' : ''}`}>
     <header><span className="pin">{f.n}</span><div><h3>{f.title}</h3><p className="meta"><span className={`lv ${f.level}`}>{LEVEL[f.level]}</span><span className="pill" title={cert[1]}>{cert[0]}</span>{f.by === 'ai' && <span className="pill blue">Claude</span>}<span className="muted">{[many && page.title, f.where !== page.title && f.where].filter(Boolean).join(', ')}</span></p></div></header>
     <Pair run={run} f={f} open={zoom} />
-    <dl className="fix"><div className="rm"><dt><Icon n="minus" />Remove</dt><dd>{f.remove}</dd></div><div className="add"><dt><Icon n="plus" />Replace with</dt><dd>{f.replace}</dd></div><div className="why"><dt><Icon n="bulb" />Why</dt><dd>{f.why}</dd></div></dl>
+    <dl className="fix"><div className="rm"><dt><Icon n="minus" />{ad ? 'Now' : 'Remove'}</dt><dd>{f.remove}</dd></div><div className="add"><dt><Icon n="plus" />{ad ? 'Change to' : 'Replace with'}</dt><dd>{f.replace}</dd></div><div className="why"><dt><Icon n="bulb" />Why</dt><dd>{f.why}</dd></div></dl>
     {f.facts?.map(x => <p key={x.text} className="fact"><Icon n="globe" /><span>{x.text} <a href={x.source.url} target="_blank" rel="noreferrer">{x.source.name}</a></span></p>)}
     <p className="ev">{f.evidence.map(([k, v]) => <span key={k}>{k}: <b>{v}</b></span>)}{f.factor && <span className="fac">{f.factor}</span>}</p>
-    <footer><span className="src muted">{f.source ? <>Source: <a href={f.source.url} target="_blank" rel="noreferrer">{f.source.name}</a></> : f.certainty === 'fact' ? 'Measured on your page' : 'Practitioner experience. Run a test'}</span>
+    <footer><span className="src muted">{f.source ? <>Source: <a href={f.source.url} target="_blank" rel="noreferrer">{f.source.name}</a></> : f.certainty === 'fact' ? run.kind === 'creative' ? 'Measured on your file' : 'Measured on your page' : 'Practitioner experience. Run a test'}</span>
       <button className="btn" onClick={() => { setAsked(true); decide(f, 'dismissed'); }}>Not relevant</button>
       {taken ? <button className="btn on" onClick={() => decide(f, 'new')} title="Remove from the brief"><Icon n="check" />In the brief</button> : <button className="btn primary" onClick={() => decide(f, 'accepted')}><Icon n="plus" />Add to brief</button>}</footer></article>;
 }
 
-export function Zoom({ run, f, close }: { run: { id: string }; f: Finding; close: () => void }) {
+export function Zoom({ run, f, close }: { run: { id: string; kind?: Run['kind'] }; f: Finding; close: () => void }) {
   const d = useRef<HTMLDialogElement>(null); useEffect(() => { d.current?.showModal(); }, []);
   return <dialog className="zoom" ref={d} onClose={close} onClick={e => { if (e.target === d.current) d.current?.close(); }} aria-label={f.title}><header><h2>{f.title}</h2><button className="btn icon" onClick={() => d.current?.close()} aria-label="Close"><Icon n="x" /></button></header><Pair run={run} f={f} /></dialog>;
 }

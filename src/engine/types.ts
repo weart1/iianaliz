@@ -1,4 +1,5 @@
-export type Kind = 'landing' | 'quiz' | 'funnel';
+export type PageKind = 'landing' | 'quiz' | 'funnel';
+export type Kind = PageKind | 'creative';
 export type Device = 'phone' | 'desktop';
 export type Box = { x: number; y: number; w: number; h: number };
 
@@ -63,9 +64,29 @@ export type Screen = {
   n: number; title: string; url: string; file: string; w: number; h: number; view: number;
   visits: number | null; role?: 'start' | 'question' | 'contact' | 'result' | 'step';
 };
-export type Result = { screens: Screen[]; findings: Finding[]; checks: Check[]; ready: number; ai: 'off' | 'ok' | 'failed'; notes: string[]; version?: number; usage?: Usage; traffic?: Traffic };
+/** Где покажут креатив. От этого зависят форма кадра и места, которые закрывают кнопки приложения. */
+export type Spot = 'feed' | 'story' | 'youtube' | 'display';
+/** w и h: настоящий размер файла клиента, до уменьшения. at: секунда видео. */
+export type Frame = { w: number; h: number; at?: number };
+export type CreativeInput = { spot: Spot; video: boolean; text: string; frames: Frame[] };
+/** 0 не подходит, 3 подходит лучше всего. Это оценка самого креатива, а не статистика показов. */
+export type Fit = 0 | 1 | 2 | 3;
+export type Audience = {
+  who: string; ages: Fit[]; ageWhy: string;
+  /** -2 в основном женщины, 0 поровну, 2 в основном мужчины. */
+  gender: number; genderWhy: string;
+  /** Границы покупательной способности, от 0 до 3. */
+  spend: [number, number]; spendWhy: string; interests: string[]; miss: string;
+};
+export type Mark = { name: string; value: number; why: string };
+export type Creative = {
+  input: CreativeInput; seen: string; message: string; marks: Mark[]; audience: Audience;
+  match: { level: 'yes' | 'partly' | 'no' | 'unknown'; why: string };
+  variants: { who: string; headline: string; picture: string; why: string }[]; limited: boolean;
+};
+export type Result = { creative?: Creative; screens: Screen[]; findings: Finding[]; checks: Check[]; ready: number; ai: 'off' | 'ok' | 'failed'; notes: string[]; version?: number; usage?: Usage; traffic?: Traffic };
 
 export type StepInput = { title: string; url: string; visits: number | null };
-export type RunInput = { kind: Kind; device: Device; title: string; steps: StepInput[]; about?: string };
+export type RunInput = { kind: PageKind; device: Device; title: string; steps: StepInput[]; about?: string };
 export type RunState = 'queued' | 'running' | 'done' | 'failed';
-export type Run = Omit<RunInput, 'about'> & { id: string; profile: Profile; state: RunState; stage: string; error: string | null; createdAt: string; demo: boolean; result: Result | null };
+export type Run = Omit<RunInput, 'about' | 'kind'> & { kind: Kind; id: string; profile: Profile; state: RunState; stage: string; error: string | null; createdAt: string; demo: boolean; result: Result | null };
