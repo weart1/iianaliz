@@ -120,7 +120,7 @@ window.__an = (() => {
       w: innerWidth, h: document.documentElement.scrollHeight, view: innerHeight, title: clean(document.title), text: body.slice(0, 20000),
       blocks: bl.map(b => ({ id: idOf(b, 'b'), tag: b.tagName.toLowerCase(), ...box(b), text: clean(b.innerText).slice(0, 600), name: clean((b.querySelector('h1,h2,h3') || {}).innerText || b.getAttribute('aria-label') || ({ HEADER: 'Шапка', FOOTER: 'Подвал', NAV: 'Меню' })[b.tagName] || clean(b.innerText).split(/[.!?]/)[0]).slice(0, 60) })),
       els, overlay: top ? idOf(top, 'o') : null,
-      progress: !!document.querySelector('progress,[role=progressbar]') || /(шаг|вопрос|step|question|pytanie|krok)\s*\d+\s*(из|of|\/|z)\s*\d+|\b\d+\s*\/\s*\d+\b/i.test(body)
+      progress: !!document.querySelector('progress,[role=progressbar]') || /(шаг|вопрос|step|question|pytanie|krok)\s*\d+\s*(из|of|\/|z)\s*\d+|(?<![\d/$€£.,])(?!24\s*\/\s*7)\d{1,2}\s*\/\s*\d{1,3}(?![\d/])/i.test(body)
     };
   }
 
@@ -180,13 +180,25 @@ window.__an = (() => {
     // Варианты ответа: видимые кликабельные элементы похожего размера вне шапки и подвала.
     options: () => {
       const all = [...document.querySelectorAll('input[type=radio],input[type=checkbox],[role=radio],[role=option],button,[role=button],label,li[onclick],div[onclick]')]
-        .map(e => e.matches('input') ? (e.labels && e.labels[0]) || e : e).filter((e, i, a) => a.indexOf(e) === i && shown(e) && !e.closest('nav,header,footer') && !a.some(x => x !== e && x.contains(e)));
-      const next = /^(далее|дальше|продолжить|назад|следующ|next|continue|back|начать|start|пропустить|skip|wstecz|dalej|rozpocznij)/i;
+        .map(e => e.matches('input') ? (e.labels && e.labels[0]) || e : e).filter((e, i, a) => a.indexOf(e) === i && shown(e) && !e.closest('nav,header,footer,[role=tablist]') && !a.some(x => x !== e && x.contains(e)));
+      const next = /^(далее|дальше|продолжить|назад|следующ|понятно|next|continue|back|got it|начать|start|пропустить|skip|wstecz|dalej|rozpocznij)/i;
       const list = all.filter(e => clean(e.innerText) && !next.test(clean(e.innerText)));
       const best = list.map(e => list.filter(x => Math.abs(x.offsetHeight - e.offsetHeight) < 10 && Math.abs(x.offsetWidth - e.offsetWidth) < 60)).sort((a, b) => b.length - a.length)[0] || [];
-      return best.length > 1 ? best.map(e => ({ id: idOf(e, 'e'), text: clean(e.innerText).slice(0, 120), ...box(e) })) : [];
+      if (best.length > 1) for (const e of list) if (!best.includes(e) && e.parentElement === best[0].parentElement && e.tagName === best[0].tagName) best.push(e);
+      best.sort((a, b) => list.indexOf(a) - list.indexOf(b));
+      return best.length > 1 ? best.map(e => ({ id: idOf(e, 'e'), text: clean(e.innerText).slice(0, 120), ...box(e), ...(['aria-pressed', 'aria-selected', 'aria-checked'].some(a => e.getAttribute(a) === 'true') ? { on: true } : {}) })) : [];
     },
-    next: () => { const e = [...document.querySelectorAll(ACTION)].filter(e => shown(e) && !e.disabled && !e.closest('nav,footer')).find(e => /^(далее|дальше|продолжить|следующ|начать|пройти|подобрать|узнать|показать|пропустить|next|continue|start|begin|skip|get started|dalej|rozpocznij)/i.test(clean(e.innerText || e.value)) && !/google|apple|facebook|microsoft|linkedin|\bsso\b/i.test(clean(e.innerText || e.value))); return e ? { id: idOf(e, 'e'), text: clean(e.innerText || e.value) } : null; },
-    sign: () => clean(document.body.innerText).slice(0, 3000)
+    // Кнопка вперёд. «Пропустить» берём, только если другой нет. Покупку, оплату и вход не нажимаем никогда.
+    next: () => {
+      const say = e => clean(e.innerText || e.value), no = /\b(buy|pay|order|trial|subscribe|checkout|purchase|cart|log ?in|sign ?(in|up)|google|apple|facebook|microsoft|linkedin|sso)\b|купить|оплат|заказать|подписаться|войти/i;
+      const go = /^(далее|дальше|продолжить|следующ|начать|пройти|подобрать|узнать|показать|понятно|next|continue|start|begin|get started|got it|let[’']?s (go|start)|see (my|your|the)|show (me|my)|get my|view my|dalej|rozpocznij)/i, skip = /^(пропустить|skip|pomiń)/i;
+      const all = [...document.querySelectorAll(ACTION)].filter(e => shown(e) && !e.disabled && e.getAttribute('aria-disabled') !== 'true' && !e.closest('nav') && !no.test(say(e))), main = all.filter(e => !e.closest('footer'));
+      const e = main.find(e => go.test(say(e))) || all.find(e => go.test(say(e)) && e.closest('footer').offsetHeight < 260) || main.find(e => skip.test(say(e)));
+      return e ? { id: idOf(e, 'e'), text: say(e) } : null;
+    },
+    // Можно ли что-то сделать на экране. Пока нельзя, это загрузка или анимация.
+    ready: () => ({ act: window.__an.options().length > 1 || !!window.__an.next() || [...document.querySelectorAll('input:not([type=hidden]),textarea,select')].some(shown), text: clean(document.body.innerText).slice(0, 3000) }),
+    // Цифры не считаем: счётчики и проценты меняются сами, экран при этом тот же.
+    sign: () => clean(document.body.innerText).replace(/\d+/g, '').slice(0, 3000)
   };
 })();

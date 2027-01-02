@@ -64,13 +64,14 @@ export class Live {
     await this.page.evaluate(`(async()=>{for(let y=0;y<Math.min(document.documentElement.scrollHeight,${MAX_H});y+=600){scrollTo(0,y);await new Promise(r=>setTimeout(r,60))}scrollTo(0,0)})()`);
     await this.page.waitForLoadState('networkidle', { timeout: 3_000 }).catch(() => {});
     await this.page.evaluate('document.fonts.ready.then(()=>0)').catch(() => {});
-    await this.page.addStyleTag({ content: '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}' }).catch(() => {});
+    await this.page.addStyleTag({ content: '*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0s!important;caret-color:transparent!important;scroll-behavior:auto!important}' }).catch(() => {});
     await this.page.waitForTimeout(250);
   }
 
   async scan(): Promise<Scan> { const s = await this.call<Scan>('scan'); this.overlay = s.overlay; this.full = null; return s; }
   options = () => this.call<Option[]>('options');
   next = () => this.call<Option | null>('next');
+  ready = () => this.call<{ act: boolean; text: string }>('ready');
   sign = () => this.call<string>('sign');
   click = (id: string) => this.call<void>('click', id);
   fill = (id: string, v: string) => this.call<void>('fill', id, v);

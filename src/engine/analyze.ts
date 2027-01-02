@@ -23,7 +23,7 @@ export type Opts = { dir: string; signal?: AbortSignal; onStage?: (s: string) =>
   feedback?: Feedback };
 /** Всё, что нужно на каждом шаге разбора: версия ИИ, профиль рынка и то, что накопилось по дороге. */
 type Job = { profile: Profile; brain: Brain; stage: (s: string) => Promise<void>; snap: (s: Snap) => Promise<void>; ai: Result['ai']; usage?: Usage; traffic?: Traffic | null; bridge?: Opts['bridge']; intro?: boolean; quiet?: boolean; section: Section; feedback?: Feedback };
-const LEVEL = { high: 3, medium: 2, low: 1 }, MAX_STEPS = 24;
+const LEVEL = { high: 3, medium: 2, low: 1 }, MAX_STEPS = 45;
 export type Item = { at: number; draft: Draft };
 /** Одно место, одна правка: совет о связи с рекламой важнее такого же совета о словах. */
 const without = (found: Draft[], joined: Draft[]) => found.filter(d => !(d.rule === 'headline' || d.rule === 'promise' || d.by === 'ai') || !joined.some(j => j.patch[0]?.op === 'text' && d.targets.some(t => j.targets.includes(t))));
@@ -88,19 +88,36 @@ async function pages(live: Live, input: RunInput, job: Job): Promise<Result> {
   return finish(raw, screens, checks, job, notes);
 }
 
-/** Проходит квиз первым вариантом ответа. Контакты не заполняет и формы не отправляет. */
-async function walk(live: Live, url: string, visit: (s: Step, i: number) => Promise<void | false>, intro = false) {
-  await live.open(url);
+const RESULT = /\b(your|you[’']re|we found|recommend\w*)\b.{0,40}\b(results?|plan|match|profile|score|type|ready|report)\b|\bresults?\b|ваш.{0,30}(результат|план|подбор|профиль)|результат|мы подобрали|tw[oó]j.{0,20}(wynik|plan)/i;
+
+/** Экран с тарифами: цена за период или пробный период рядом с ценой. Дальше может быть списание, поэтому там останавливаемся. */
+const PRICE = /(?:[$€£₽]\s?\d[\d.,]*|\d[\d.,]*\s?(?:[$€£₽]|zł|usd|eur|руб))/i, PERIOD = /^\s*(?:\/|per |a |for |every |в |за |na |za )\s*(?:\d+\s*)?(?:mo\b|month|day|week|wk\b|year|yr\b|мес|день|дня|дней|недел|год|dni|dzień|miesi|tydz|rok)/i, TERMS = /\btrial\b|cancel any ?time|\bbilled\b|auto.?renew|money.?back|пробн|отмен\S* в любо|автопродл|okres prób/i;
+export const isOffer = (text: string) => PRICE.test(text) && (TERMS.test(text) || [...text.matchAll(new RegExp(PRICE, 'gi'))].filter(m => PERIOD.test(text.slice(m.index + m[0].length, m.index + m[0].length + 30))).length > 1);
+
+/** Ждёт, пока на экране появится что нажать. Загрузку «собираем ваш план» пережидает, на спокойном экране без кнопок не задерживается. */
+async function settle(live: Live) {
+  const start = Date.now(); let was = '', since = start;
+  while (Date.now() - start < 25_000) { const { act, text } = await live.ready(); if (text !== was) { was = text; since = Date.now(); } const calm = Date.now() - since; if (act ? calm >= 150 || Date.now() - start > 3000 : calm >= 2000) return; await live.page.waitForTimeout(100); }
+}
+
+/** Проходит квиз первым вариантом ответа. Контакты не заполняет и формы не отправляет. Экран без вопроса (отзывы, пояснение) не конец: идём дальше, пока есть кнопка вперёд. */
+export async function walk(live: Live, url: string, visit: (s: Step, i: number) => Promise<void | false>, intro = false) {
+  await live.open(url); const home = new URL(live.page.url()).origin; let asked = false, seen = '';
   for (let i = 0; i < MAX_STEPS; i++) {
+    await settle(live);
     const scan = await live.scan(), options = await live.options(), next = await live.next(), inputs = scan.els.filter(e => e.role === 'input' && !e.fixed && !['radio', 'checkbox'].includes(e.type));
-    const role: Step['role'] = contactInputs(scan).length || secretInputs(scan).length ? 'contact' : options.length > 1 || inputs.length ? 'question' : (i === 0 || intro) && next ? 'start' : 'result';
+    const title = scan.els.find(e => e.role === 'h1' || e.role === 'heading')?.text ?? '';
+    const role: Step['role'] = contactInputs(scan).length || secretInputs(scan).length ? 'contact' : i > 0 && (asked || intro) && isOffer(scan.text) ? 'offer' : (options.length > 1 && !(options.some(o => o.on) && !title.includes('?') && !scan.progress && next && !/^(skip|пропустить|pomiń)/i.test(next.text))) || inputs.length ? 'question' : next && (i === 0 || intro) ? 'start' : next && !(asked && RESULT.test(title)) ? 'info' : 'result';
+    // Кнопка нажалась, но экран тот же: второй раз его не снимаем.
+    const key = `${title}|${options.map(o => o.text).join()}|${options.length ? '' : scan.text.replace(/\d+/g, '')}`; if (key === seen) return; seen = key;
+    asked ||= role === 'question';
     if (await visit({ scan, options, role }, i) === false) return;
-    if (role === 'contact' || role === 'result') return;
-    const before = await live.sign(), was = options.map(o => o.id).join(), moved = async () => { for (let t = 0; t < 12; t++) { await live.page.waitForTimeout(100); if (await live.sign() !== before) return true; } return false; };
+    if (role === 'contact' || role === 'offer' || role === 'result' && !next) return;
+    const before = await live.sign(), was = options.map(o => o.id).join(), moved = async (ms: number) => { for (const t = Date.now(); Date.now() - t < ms;) { await live.page.waitForTimeout(100); if (await live.sign() !== before) return true; } return false; };
     if (role === 'question' && options.length) await live.click(options[0].id); else for (const f of inputs) await live.fill(f.id, f.type === 'number' ? '30' : f.type === 'date' ? '1990-01-01' : 'test');
-    if (role === 'question' && options.length && await moved() && (await live.options()).map(o => o.id).join() !== was) continue;
+    if (role === 'question' && options.length && await moved(next ? 700 : 1500) && (await live.options()).map(o => o.id).join() !== was) { if (new URL(live.page.url()).origin !== home) return; continue; }
     const go = await live.next(); if (go) await live.click(go.id);
-    if (!await moved()) return;
+    if (!await moved(go ? 6000 : 3000) || new URL(live.page.url()).origin !== home) return;
   }
 }
 
@@ -119,7 +136,7 @@ async function quiz(live: Live, input: RunInput, job: Job): Promise<Result> {
   const { profile, stage, brain: { tune } } = job, url = parseUrl(input.steps[0].url).href, steps: Step[] = [], screens: Screen[] = [], items: Item[] = [], common: Check[] = [];
   await walk(live, url, async (s, i) => {
     await stage(`Going through the ${job.intro ? 'onboarding' : 'quiz'}: screen ${i + 1}`); steps.push(s); const pic = await live.whole(`screen-${i}.webp`); await live.verify(s.scan); await job.snap({ n: i, page: 'quiz', ...s }); const q = steps.filter(x => x.role === 'question').length;
-    screens.push({ n: i, title: { start: i ? `Screen ${i + 1}` : 'Start', question: `Question ${q}`, contact: job.intro ? 'Sign-up or payment' : 'Contacts', result: job.intro ? `Screen ${i + 1}` : 'Result' }[s.role], url, ...pic, view: s.scan.view, visits: null, role: s.role });
+    screens.push({ n: i, title: { start: i ? `Screen ${i + 1}` : 'Start', question: `Question ${q}`, info: `Screen ${i + 1}`, offer: 'Pricing', contact: job.intro ? 'Sign-up or payment' : 'Contacts', result: job.intro ? `Screen ${i + 1}` : 'Result' }[s.role], url, ...pic, view: s.scan.view, visits: null, role: s.role });
     const r = runRules({ scan: s.scan, profile, device: input.device, page: 'quiz', tune }, items.map(x => x.draft.rule)); r.drafts.forEach(draft => items.push({ at: i, draft }));
     for (const c of r.checks) { const old = common.find(x => x.rule === c.rule); if (old) old.ok &&= c.ok; else common.push(c); }
   }, job.intro);
@@ -137,6 +154,7 @@ async function quiz(live: Live, input: RunInput, job: Job): Promise<Result> {
     const mine = items.filter(x => x.at === i).flatMap(x => { const draft = remap(x.draft, steps[i], s); return draft ? [{ ...x, draft }] : []; }); mine.forEach(x => { if (x.draft.skipTo !== undefined) later.push({ at: i, to: x.draft.skipTo }); }); raw.push(...await shoot(live, s.scan, mine, i, job, 0, 'quiz'));
     for (const w of later.filter(w => w.to === i)) for (const f of raw.filter(f => f.screen === w.at && f.skipTo === i)) f.after = await live.topOf(`${f.id}-b.webp`, f.before.h);
   }, job.intro);
+  if (steps.length === MAX_STEPS) r.notes.push(`We analyzed the first ${MAX_STEPS} screens. The ones after them were not checked.`); else if (!job.intro && ['question', 'info'].includes(steps.at(-1)!.role)) r.notes.push(`We could not get past screen ${steps.length}, so the screens after it were not analyzed.`);
   if (job.intro && steps.at(-1)!.role === 'contact') r.notes.push(`We stopped at screen ${steps.length}: it asks for contact, login or payment details, and we never fill those in. The screens after it were not analyzed.`); else if (job.intro && steps.length < 2) r.notes.push('We could not go past the first screen, so only that screen was analyzed.');
   return finish(raw, screens, [...common, ...r.checks], job, r.notes);
 }

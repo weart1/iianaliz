@@ -7,7 +7,7 @@ export const cash = (n: number, cur: string) => { const s = Number.isInteger(n) 
 export const words = (s: string) => s.split(/\s+/).filter(w => /[\p{L}\d]/u.test(w));
 export const quote = (s: string, max = 90) => `“${s.length > max ? s.slice(0, max).replace(/\s+\S*$/, '') + '…' : s}”`;
 
-const STOP = new Set('этот эта это как для что или при без над под все ваш ваша ваше наш наша каждый каждая каждые который чтобы every each where what when which many much does will about usually have with your this that from каждую'.split(' '));
+const STOP = new Set('want need like make хотите нужно можете этот эта это как для что или при без над под все ваш ваша ваше наш наша каждый каждая каждые который чтобы every each where what when which many much does will about usually have with your this that from каждую'.split(' '));
 const stems = (s: string) => [...new Set((s.toLowerCase().match(/[\p{L}]{4,}/gu) ?? []).filter(w => !STOP.has(w)).map(w => w.slice(0, Math.max(4, Math.min(5, w.length - 1)))))];
 export const overlap = (a: string, b: string) => { const x = stems(b); return stems(a).filter(w => x.some(v => v.startsWith(w) || w.startsWith(v))).length; };
 /** Похожесть вопросов без слов темы: в квизе про кофе слово «кофе» есть почти везде и ничего не значит. */

@@ -68,7 +68,7 @@ export type Screen = {
   n: number; title: string; url: string; file: string; w: number; h: number; view: number;
   /** Только в общем анализе: это кадр рекламы или экран страницы. */
   side?: 'ad' | 'page';
-  visits: number | null; role?: 'start' | 'question' | 'contact' | 'result' | 'step';
+  visits: number | null; role?: 'start' | 'question' | 'info' | 'offer' | 'contact' | 'result' | 'step';
 };
 /** Где покажут креатив. От этого зависят форма кадра и места, которые закрывают кнопки приложения. */
 export type Spot = 'feed' | 'story' | 'youtube' | 'display';

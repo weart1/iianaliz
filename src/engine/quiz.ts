@@ -3,8 +3,8 @@ import type { Tunes } from './brain';
 import { LIMITS, SRC } from './rules';
 import { SAY, langOf, plural, quote, topicOf, twin } from './words';
 
-export type Option = { id: string; text: string };
-export type Step = { scan: Scan; options: Option[]; role: 'start' | 'question' | 'contact' | 'result' };
+export type Option = { id: string; text: string; on?: boolean };
+export type Step = { scan: Scan; options: Option[]; role: 'start' | 'question' | 'info' | 'offer' | 'contact' | 'result' };
 
 const CONTACT = /mail|почт|телефон|phone|telefon/i;
 const SENSITIVE = /возраст|сколько (вам )?лет|вес\b|весите|доход|do you earn|зарабатыва|зарплат|болезн|здоров|беремен|религи|вероисповед|age\b|how old|weight|income|salary|health|religion|wiek|waga|zarab/i;
@@ -32,7 +32,7 @@ export function quizRules(steps: Step[], _p: Profile, tune: Tunes = {}): { draft
   const blind = qs.filter(x => !x.s.scan.progress), q1 = qs[1] ?? qs[0], h = q1 && head(q1.s);
   put('quiz-progress', 'People see how much is left', 2, blind.length < total / 2 || !h ? [] : [{ at: q1.i, draft: { certainty: 'hypothesis', level: total <= LIMIT ? 'medium' : 'low', title: 'People can’t see how many questions are left', remove: 'A question with no number or progress bar', replace: `The line “${say.question} ${qs.indexOf(q1) + 1} ${say.of} ${total}” and a progress bar`, why: 'A visible end helps people reach it. Studies disagree: in a long quiz a slow bar can put people off. So cut the questions first, then test the bar.', evidence: [['Screens without a number', `${blind.length} of ${total}`]], source: SRC.progress, targets: [h.id], patch: [{ op: 'insert', el: h.id, where: 'before', type: 'progress', value: `${qs.indexOf(q1) + 1}|${total}|${say.question} ${qs.indexOf(q1) + 1} ${say.of} ${total}` }] } }]);
 
-  const topic = topicOf(qs.map(x => ask(x.s))), twins = qs.flatMap((x, k) => { const t = qs.slice(0, k).find(y => twin(ask(x.s), ask(y.s), topic)); return t ? [{ x, t }] : []; });
+  const topic = topicOf(qs.map(x => ask(x.s))), twins = qs.flatMap((x, k) => { const t = qs.slice(0, k).find(y => ask(x.s).includes('?') === ask(y.s).includes('?') && twin(ask(x.s), ask(y.s), topic)); return t ? [{ x, t }] : []; });
   put('quiz-twins', 'No repeated questions', 2, twins.map(({ x, t }) => ({ at: x.i, draft: { certainty: 'inference', level: 'high', title: `This question repeats question ${qs.indexOf(t) + 1}`, remove: `The whole screen ${quote(ask(x.s))}`, replace: 'Go straight to the next question', why: `You already asked ${quote(ask(t.s))}. A repeat looks like a bug and makes the quiz longer.`, evidence: [['Similar question', `no. ${qs.indexOf(t) + 1}`]], targets: head(x.s) ? [head(x.s).id] : [], patch: [], skipTo: Math.min(x.i + 1, steps.length - 1) } })));
   if (total > LIMIT && !tune['quiz-length']?.off) notes.push(`The quiz has ${plural(total, 'question', 'questions')}. Try to fit into ${LIMIT}: keep only the ones whose answer changes the result.`);
   if (!tune['quiz-length']?.off) checks.push({ rule: 'quiz-length', name: `No more than ${LIMIT} questions`, weight: 2, ok: total <= LIMIT });
@@ -52,5 +52,6 @@ export function quizRules(steps: Step[], _p: Profile, tune: Tunes = {}): { draft
     return [{ at: ci, draft: { certainty: 'inference' as const, level: 'high' as const, title: 'People get the result only in exchange for contacts', remove: rest.length ? `The fields ${rest.map(e => quote(e.text || e.name)).join(', ')} and the “contacts first” condition` : 'The “contacts first” condition', replace: `A ${quote(say.result)} button. Email is optional, to get a copy`, why: `People have answered ${plural(total, 'question', 'questions')} and expect what you promised. Asking for contacts now feels like a trick, and some will close the page right before the end.`, evidence: [['Fields before the result', String(inputs.length)]] as [string, string][], targets: inputs.map(e => e.id), patch: [...rest.map(e => ({ op: 'hide' as const, el: e.id })), ...(b ? [{ op: 'text' as const, el: b.id, value: say.result }] : []), ...(hh ? [{ op: 'insert' as const, el: hh.id, where: 'after' as const, type: 'note' as const, value: say.contact }] : [])] } }];
   })());
   if (ci >= 0) notes.push('The check stopped at the contact screen: we never submit other people’s forms.');
+  if (steps.at(-1)!.role === 'offer') notes.push('The check stopped at the pricing screen: we never press a button that can lead to a payment.');
   return { drafts: out, checks, notes };
 }
