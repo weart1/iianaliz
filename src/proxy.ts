@@ -24,7 +24,7 @@ export async function proxy(req: NextRequest) {
     const type = req.headers.get('content-type') ?? '', file = req.nextUrl.pathname === '/api/creatives' && type.startsWith('multipart/form-data');
     if (req.method !== 'DELETE' && !file && !type.startsWith('application/json')) return no('JSON is required');
   }
-  const p = req.nextUrl.pathname; if (p === '/login') return page('login.html'); if (p === '/connect') return process.env.APP_HOST ? page('connect.html') : NextResponse.next();
+  const p = req.nextUrl.pathname; if (p === '/login' || p === '/signup') return page('login.html'); if (p === '/connect') return process.env.APP_HOST ? page('connect.html') : NextResponse.next();
   // На открытом адресе без входа видны только главная и вход. Настоящая проверка сеанса идёт в каждом запросе к данным.
   if (process.env.APP_HOST && !OPEN.test(p) && !req.cookies.has('upvertly_session') && !req.cookies.has('iianaliz_admin')) return p === '/' ? page('landing.html') : NextResponse.redirect(`https://${host}/login`);
   return NextResponse.next();

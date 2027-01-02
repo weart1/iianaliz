@@ -20,12 +20,13 @@ const digest = (t: string) => createHash('sha256').update(t).digest('hex'), secr
 export const cookie = (req: Request, name: string) => req.headers.get('cookie')?.split(/;\s*/).find(c => c.startsWith(`${name}=`))?.slice(name.length + 1) || undefined;
 
 export const google = () => !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+export const github = () => !!(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET);
 export const mail = () => !!(process.env.RESEND_API_KEY && process.env.MAIL_FROM);
 /** Первый адрес из APP_HOST главный: на него ведут письма и возвращает Google. */
 export const origin = (req: Request) => hosted() ? `https://${process.env.APP_HOST!.split(',')[0].trim()}` : `http://${req.headers.get('host')}`;
 export const setCookie = (req: Request, name: string, value: string, seconds: number) => `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${origin(req).startsWith('https') ? '; Secure' : ''}`;
 
-type Account = { id: number; email: string; name: string; google_sub: string | null };
+type Account = { id: number; email: string; name: string; google_sub: string | null; github_id: string | null };
 async function account(req: Request) {
   const t = cookie(req, SESSION); if (!t) return null;
   return (await sql<Account>('select a.* from account_sessions s join accounts a on a.id=s.account_id where s.token=$1 and s.expires_at > now()', [digest(t)]))[0] ?? null;
@@ -56,20 +57,21 @@ export async function maySee(req: Request, run: string) {
 }
 
 // ---------- Вход ----------
-type Person = { email: string; name?: string; google?: { sub: string; sure: boolean } };
+type Person = { email: string; name?: string; via?: { col: 'google_sub' | 'github_id'; id: string; sure: boolean } };
 /** Находит или создаёт кабинет и открывает сеанс. Адрес почты к этому моменту уже подтверждён. */
 export async function enter(p: Person) {
-  const email = p.email.trim().toLowerCase(), g = p.google;
+  const email = p.email.trim().toLowerCase(), g = p.via;
   const a = await tx(async q => {
     await q('select pg_advisory_xact_lock(hashtext($1))', [email]);
-    let [a] = g ? await q<Account>('select * from accounts where google_sub=$1', [g.sub]) : [];
+    let [a] = g ? await q<Account>(`select * from accounts where ${g.col}=$1`, [g.id]) : [];
     if (!a) {
       [a] = await q<Account>('select * from accounts where email=$1', [email]);
       if (a && g) {
-        // Google ручается не за каждый адрес: за чужой домен он мог проверить почту очень давно.
-        if (a.google_sub || !g.sure) throw new UserError('This email already has an account. Sign in with an email link.'); await q('update accounts set google_sub=$2 where id=$1', [a.id, g.sub]);
+        // За чужой домен Google и GitHub могли проверить почту очень давно: тогда в готовый кабинет пускаем только прежним способом.
+        if (a[g.col] || !g.sure) throw new UserError(`This email already has an account. Sign in with ${a.google_sub && g.col !== 'google_sub' ? 'Google' : a.github_id && g.col !== 'github_id' ? 'GitHub' : 'an email link'}.`);
+        await q(`update accounts set ${g.col}=$2 where id=$1`, [a.id, g.id]);
       }
-      if (!a) { [a] = await q<Account>('insert into accounts(email,google_sub,name) values ($1,$2,$3) returning *', [email, g?.sub ?? null, (p.name ?? '').slice(0, 120)]); await q('insert into projects(id,account_id,profile) values ($1,$2,$3)', [randomBytes(8).toString('hex'), a.id, '{}']); }
+      if (!a) { [a] = await q<Account>('insert into accounts(email,google_sub,github_id,name) values ($1,$2,$3,$4) returning *', [email, g?.col === 'google_sub' ? g.id : null, g?.col === 'github_id' ? g.id : null, (p.name ?? '').slice(0, 120)]); await q('insert into projects(id,account_id,profile) values ($1,$2,$3)', [randomBytes(8).toString('hex'), a.id, '{}']); }
     }
     await q('update accounts set last_at=now() where id=$1', [a.id]); return a;
   });
@@ -126,6 +128,32 @@ export async function googleBack(req: Request, q: URLSearchParams) {
   const { id_token = '' } = await r.json() as { id_token?: string }; let c: Record<string, unknown>; try { c = JSON.parse(Buffer.from(id_token.split('.')[1], 'base64url').toString()); } catch { return bad('непонятный ответ'); }
   if (!['https://accounts.google.com', 'accounts.google.com'].includes(String(c.iss)) || c.aud !== process.env.GOOGLE_CLIENT_ID || Number(c.exp) * 1000 < Date.now() || c.nonce !== nonce || !c.sub) return bad('поля не сошлись');
   if (c.email_verified !== true || typeof c.email !== 'string') throw new UserError('Your Google email is not verified.');
-  const e = await enter({ email: c.email, name: typeof c.name === 'string' ? c.name : '', google: { sub: String(c.sub), sure: /@gmail\.com$/i.test(c.email) || !!c.hd } });
+  const e = await enter({ email: c.email, name: typeof c.name === 'string' ? c.name : '', via: { col: 'google_sub', id: String(c.sub), sure: /@gmail\.com$/i.test(c.email) || !!c.hd } });
+  return { token: e.token, to: await landOn(e.project, pageOf(Buffer.from(page, 'base64url').toString())) };
+}
+
+// ---------- GitHub: код + PKCE + state. Ключ доступа нужен один раз, чтобы узнать почту, и нигде не хранится ----------
+const gitBack = (req: Request) => `${origin(req)}/api/auth/github-callback`;
+export function githubStart(req: Request, page: string) {
+  const [state, verifier] = [secret(), secret()];
+  const q = new URLSearchParams({ client_id: process.env.GITHUB_CLIENT_ID!, redirect_uri: gitBack(req), scope: 'user:email', state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', prompt: 'select_account' });
+  return { url: `https://github.com/login/oauth/authorize?${q}`, keep: ['github', state, verifier, Buffer.from(page).toString('base64url')].join('.') };
+}
+export async function githubBack(req: Request, q: URLSearchParams) {
+  const [way, state, verifier, page = ''] = (cookie(req, OAUTH) ?? '').split('.'), code = q.get('code');
+  if (way !== 'github' || !state || q.get('state') !== state || !code) throw new UserError('GitHub sign-in was cancelled or expired. Please try again.');
+  const ask = async <T>(what: string, url: string, o: RequestInit): Promise<T> => {
+    const r = await fetch(url, { ...o, signal: AbortSignal.timeout(15_000) }).catch(() => null), d = r?.ok ? await r.json().catch(() => null) : null;
+    // Об ошибке с кодом GitHub сообщает в теле ответа со статусом 200.
+    if (!d || d.error) { console.error('Вход через GitHub не удался:', what, d?.error ?? r?.status ?? 'нет ответа'); throw new UserError('GitHub sign-in did not work. Please try again.'); }
+    return d as T;
+  };
+  const { access_token } = await ask<{ access_token?: string }>('ключ', 'https://github.com/login/oauth/access_token', { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: process.env.GITHUB_CLIENT_ID!, client_secret: process.env.GITHUB_CLIENT_SECRET!, code, redirect_uri: gitBack(req), code_verifier: verifier }) });
+  const headers = { accept: 'application/vnd.github+json', authorization: `Bearer ${access_token}` };
+  const [me, mails] = await Promise.all([ask<{ id?: number; name?: string | null; login?: string }>('человек', 'https://api.github.com/user', { headers }), ask<{ email: string; primary: boolean; verified: boolean }[]>('почта', 'https://api.github.com/user/emails', { headers })]);
+  const main = Array.isArray(mails) ? mails.find(m => m.primary && m.verified) : undefined;
+  if (!me.id) throw new UserError('GitHub sign-in did not work. Please try again.');
+  if (!main) throw new UserError('Your main GitHub email is not verified. Confirm it on GitHub and try again.');
+  const e = await enter({ email: main.email, name: me.name || me.login || '', via: { col: 'github_id', id: String(me.id), sure: false } });
   return { token: e.token, to: await landOn(e.project, pageOf(Buffer.from(page, 'base64url').toString())) };
 }

@@ -9,11 +9,13 @@ const inside = (req: Request, token: string) => a.setCookie(req, a.SESSION, toke
 
 export const GET = (req: Request, c: C) => handle(async () => {
   const { step } = await c.params, q = new URL(req.url).searchParams, open = a.hosted();
-  if (step === 'options') return json({ google: open && a.google(), email: open && a.mail() });
+  if (step === 'options') return json({ google: open && a.google(), github: open && a.github(), email: open && a.mail() });
   if (step === 'google' && open && a.google()) { const g = a.googleStart(req, a.pageOf(q.get('url'))); return go(g.url, a.setCookie(req, a.OAUTH, g.keep, 600)); }
-  if (step === 'callback' && open && a.google()) {
+  if (step === 'github' && open && a.github()) { const g = a.githubStart(req, a.pageOf(q.get('url'))); return go(g.url, a.setCookie(req, a.OAUTH, g.keep, 600)); }
+  const back = !open ? null : step === 'callback' && a.google() ? a.googleBack : step === 'github-callback' && a.github() ? a.githubBack : null;
+  if (back) {
     const drop = a.setCookie(req, a.OAUTH, '', 0);
-    try { const r = await a.googleBack(req, q); return go(a.origin(req) + a.resumeTo(req, r.to), drop, a.setCookie(req, a.NEXT, '', 0), inside(req, r.token)); }
+    try { const r = await back(req, q); return go(a.origin(req) + a.resumeTo(req, r.to), drop, a.setCookie(req, a.NEXT, '', 0), inside(req, r.token)); }
     catch (e) { if (!(e instanceof UserError)) console.error(e); return go(`${a.origin(req)}/login?error=${encodeURIComponent(e instanceof UserError ? e.message : 'Something went wrong. Please try again.')}`, drop); }
   }
   return fail('Not found', 404);

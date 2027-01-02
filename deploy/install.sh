@@ -85,7 +85,7 @@ main() {
   # Свои настройки, например ANTHROPIC_API_KEY, пишите в /etc/iianaliz/env: обновление его не трогает.
   [ -f "$conf/env" ] || { (umask 077; echo '# ANTHROPIC_API_KEY=' > "$conf/env"); }
   # Свои ключи не трогаем, только подсказываем названия новых.
-  local k; for k in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY MAIL_FROM; do grep -q "$k=" "$conf/env" || echo "# $k=" >> "$conf/env"; done
+  local k; for k in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET RESEND_API_KEY MAIL_FROM; do grep -q "$k=" "$conf/env" || echo "# $k=" >> "$conf/env"; done
   [ -f "$conf/password" ] || { (umask 077; openssl rand -hex 12 > "$conf/password"); }
 
   cat > /etc/systemd/system/iianaliz.service <<UNIT
@@ -214,7 +214,7 @@ NGINX
   printf '\n========================================\nСайт:    https://%s\nАдминка: https://%s/admin\nИмя:     admin\nПароль:  %s\n' "$host" "$host" "$(cat "$conf/password")"
   [ -z "$code" ] || printf 'Код для создания владельца: %s\n' "$code"
   printf '========================================\n'
-  grep -Eq '^(GOOGLE_CLIENT_ID|RESEND_API_KEY)=.' "$conf/env" || echo "Регистрация пока закрыта: добавьте ключи Google или Resend в $conf/env, затем systemctl restart iianaliz"
+  grep -Eq '^(GOOGLE_CLIENT_ID|GITHUB_CLIENT_ID|RESEND_API_KEY)=.' "$conf/env" || echo "Регистрация пока закрыта: добавьте ключи Google, GitHub или Resend в $conf/env, затем systemctl restart iianaliz"
   [ -n "$open" ] || echo "Платформа работает, но снаружи сайт пока не открылся. Откройте порты 80 и 443 в Networking → Firewalls и посмотрите: journalctl -u $web -n 30"
 }
 main "$@"

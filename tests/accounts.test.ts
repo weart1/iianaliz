@@ -4,12 +4,12 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 type R = Record<string, (req: Request, c: { params: Promise<never> }) => Promise<Response>>;
-let dir = '', sql: typeof import('../src/server/db').sql, acc: typeof import('../src/server/accounts'); const api: Record<string, R> = {}, mails: string[] = []; let claims: Record<string, unknown> = {};
+let dir = '', sql: typeof import('../src/server/db').sql, acc: typeof import('../src/server/accounts'); const api: Record<string, R> = {}, mails: string[] = []; let claims: Record<string, unknown> = {}, git: { me?: object; mails?: unknown; token?: object; sent?: URLSearchParams } = {};
 beforeAll(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'iianaliz-acc-')); delete process.env.DATABASE_URL; delete process.env.ANTHROPIC_API_KEY;
-  Object.assign(process.env, { DATA_DIR: dir, DB_MEMORY: '1', APP_HOST: 'app.example', GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 'sec', RESEND_API_KEY: 'k', MAIL_FROM: 'a@b.c' });
+  Object.assign(process.env, { DATA_DIR: dir, DB_MEMORY: '1', APP_HOST: 'app.example', GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 'sec', GITHUB_CLIENT_ID: 'gid', GITHUB_CLIENT_SECRET: 'gsec', RESEND_API_KEY: 'k', MAIL_FROM: 'a@b.c' });
   (globalThis as { __worker?: boolean }).__worker = true; // Разборы здесь не нужны, проверяем только доступ.
-  vi.stubGlobal('fetch', async (u: string, o: { body: string | URLSearchParams }) => { if (u.includes('resend')) { mails.push(JSON.parse(o.body as string).text.match(/#t=(\S+)/)[1]); return Response.json({}); } return Response.json({ id_token: `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.x` }); });
+  vi.stubGlobal('fetch', async (u: string, o: { body: string | URLSearchParams }) => { if (u.includes('resend')) { mails.push(JSON.parse(o.body as string).text.match(/#t=(\S+)/)[1]); return Response.json({}); } if (u.includes('github.com/login')) { git.sent = o.body as URLSearchParams; return Response.json(git.token ?? { access_token: 't' }); } if (u.endsWith('/user/emails')) return Response.json(git.mails); if (u.endsWith('api.github.com/user')) return Response.json(git.me); return Response.json({ id_token: `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.x` }); });
   ({ sql } = await import('../src/server/db')); acc = await import('../src/server/accounts');
   api.auth = await import('../src/app/api/auth/[step]/route') as unknown as R; api.runs = await import('../src/app/api/runs/route') as unknown as R; api.run = await import('../src/app/api/runs/[id]/route') as unknown as R; api.file = await import('../src/app/api/files/[run]/[file]/route') as unknown as R; api.project = await import('../src/app/api/project/route') as unknown as R; api.account = await import('../src/app/api/account/route') as unknown as R; api.products = await import('../src/app/api/products/route') as unknown as R; api.consent = await import('../src/app/api/consent/route') as unknown as R;
 });
@@ -20,6 +20,10 @@ const byMail = async (email: string, url = '') => { expect((await hit('auth', 'P
 async function byGoogle(over: object, keep = true) {
   const s = await hit('auth', 'GET', '', undefined, { step: 'google' }), q = new URL(s.headers.get('location')!).searchParams; claims = { iss: 'https://accounts.google.com', aud: 'cid', exp: Date.now() / 1000 + 60, nonce: q.get('nonce'), email_verified: true, ...over };
   return hit('auth', 'GET', keep ? ck(s, 'upvertly_oauth') : '', undefined, { step: 'callback' }, `?code=c&state=${q.get('state')}`);
+}
+async function byGit(id: number, email: string, over: typeof git & { state?: string; way?: string } = {}) {
+  const s = await hit('auth', 'GET', '', undefined, { step: over.way ?? 'github' }, '?url=https%3A%2F%2Ffirm.example%2Fa'), q = new URL(s.headers.get('location')!).searchParams; git = { me: { id, name: null, login: 'dev' }, mails: [{ email: 'old@firm.example', primary: false, verified: true }, { email, primary: true, verified: true }], ...over };
+  return { q, r: await hit('auth', 'GET', ck(s, 'upvertly_oauth'), undefined, { step: 'github-callback' }, `?code=c&state=${over.state ?? q.get('state')}`) };
 }
 
 describe('регистрация', () => {
@@ -40,6 +44,22 @@ describe('регистрация', () => {
   it('Google проверяется: чужое окно, чужое приложение, чужой ключ, неподтверждённая почта', async () => {
     for (const p of [byGoogle({ sub: '2', email: 'x@gmail.com' }, false), byGoogle({ sub: '2', email: 'x@gmail.com', aud: 'other' }), byGoogle({ sub: '2', email: 'x@gmail.com', nonce: 'z' }), byGoogle({ sub: '2', email: 'x@gmail.com', exp: 1 }), byGoogle({ sub: '2', email: 'x@gmail.com', email_verified: false }), byGoogle({ sub: '2', email: 'ann@firm.example' })]) { const r = await p; expect(r.headers.get('location')).toContain('/login?error='); expect(ck(r)).toBeUndefined(); }
     const r = await byGoogle({ sub: '3', email: 'ann@firm.example', hd: 'firm.example' }); expect(await (await hit('runs', 'GET', ck(r))).json()).toHaveLength(1);
+  });
+  it('GitHub: вход, повторный вход и отказы', async () => {
+    expect(await (await hit('auth', 'GET', '', undefined, { step: 'options' })).json()).toEqual({ google: true, github: true, email: true });
+    const { q, r } = await byGit(7, 'Dev@Firm.example'), { createHash } = await import('node:crypto'); expect(q.get('redirect_uri')).toBe('https://app.example/api/auth/github-callback'); expect(q.get('scope')).toBe('user:email'); expect(createHash('sha256').update(git.sent!.get('code_verifier')!).digest('base64url')).toBe(q.get('code_challenge'));
+    expect(r.headers.get('location')).toMatch(/^https:\/\/app\.example\/run\/[a-f0-9]{16}$/); expect(await (await hit('account', 'GET', ck(r))).json()).toEqual({ email: 'dev@firm.example', hosted: true });
+    // Сменил почту на GitHub: кабинет тот же.
+    const again = (await byGit(7, 'new@firm.example')).r; expect((await (await hit('account', 'GET', ck(again))).json()).email).toBe('dev@firm.example'); expect(await sql("select 1 from accounts where email in ('new@firm.example','old@firm.example')")).toEqual([]);
+    const no = async (p: ReturnType<typeof byGit>, why: string) => { const { r } = await p; expect(decodeURIComponent(r.headers.get('location')!)).toContain(`/login?error=${why}`); expect(ck(r)).toBeUndefined(); };
+    await no(byGit(8, 'x@y.example', { state: 'чужое' }), 'GitHub sign-in was cancelled'); await no(byGit(8, 'x@y.example', { way: 'google' }), 'GitHub sign-in was cancelled'); await no(byGit(8, 'x@y.example', { token: { error: 'bad_verification_code' } }), 'GitHub sign-in did not work');
+    await no(byGit(8, 'x@y.example', { mails: [{ email: 'x@y.example', primary: true, verified: false }, { email: 'z@y.example', primary: false, verified: true }] }), 'Your main GitHub email is not verified');
+    await no(byGit(8, 'bob@gmail.com'), 'This email already has an account. Sign in with Google.'); await no(byGit(8, 'dev@firm.example'), 'This email already has an account. Sign in with an email link.');
+    const g = await byGoogle({ sub: '9', email: 'dev@firm.example' }); expect(decodeURIComponent(g.headers.get('location')!)).toContain('Sign in with GitHub.');
+    await sql("delete from accounts where email='dev@firm.example'");
+  });
+  it('все призывы на главной ведут на регистрацию', async () => {
+    const html = await (await import('node:fs/promises')).readFile('public/landing.html', 'utf8'), links = [...html.matchAll(/<a class="b[ "][^>]*>/g)].map(m => m[0]); expect(links.length).toBeGreaterThanOrEqual(8); for (const l of links) expect(l).toContain('href="/signup"');
   });
   it('пределы: на Free два сразу, суточный предел, пять писем в час', async () => {
     const s = () => hit('runs', 'POST', b, { demo: 'quiz' }); for (let i = 0; i < 2; i++) expect((await s()).status).toBe(201); expect((await (await s()).json()).error).toContain('allows 2 in the queue');
@@ -75,5 +95,5 @@ describe('регистрация', () => {
     const t = await auth.setup({ login: 'boss', name: 'Б', password: 'длинный пароль 1', code }), adm = `iianaliz_admin=${t}`; expect((await hit('runs', 'GET', adm)).status).toBe(401); await sql('update members set totp_on=true'); expect(await (await hit('account', 'GET', adm)).json()).toEqual({ email: null, hosted: true });
     const [{ project_id: p }] = await sql<{ project_id: string }>("select p.id as project_id from projects p join accounts a on a.id=p.account_id where email='bob@gmail.com' order by p.created_at limit 1"), seen = async () => (await admin.view('runs', t, new URLSearchParams()) as { title: string | null }[])[0].title; expect(await seen()).not.toBeNull(); await (await import('../src/server/training')).setConsent(false, p); expect(await seen()).toBeNull();
   });
-  it('вход выключен, пока нет ключей', async () => { delete process.env.GOOGLE_CLIENT_ID; delete process.env.MAIL_FROM; expect(await (await hit('auth', 'GET', '', undefined, { step: 'options' })).json()).toEqual({ google: false, email: false }); expect((await hit('auth', 'GET', '', undefined, { step: 'google' })).status).toBe(404); expect(acc.google()).toBe(false); });
+  it('вход выключен, пока нет ключей', async () => { delete process.env.GOOGLE_CLIENT_ID; delete process.env.GITHUB_CLIENT_ID; delete process.env.MAIL_FROM; expect(await (await hit('auth', 'GET', '', undefined, { step: 'options' })).json()).toEqual({ google: false, github: false, email: false }); expect((await hit('auth', 'GET', '', undefined, { step: 'google' })).status).toBe(404); expect(acc.google()).toBe(false); });
 });
