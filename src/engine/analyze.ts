@@ -6,14 +6,22 @@ import { UserError, parseUrl } from './safety';
 import { advise, aiReady } from './ai';
 import { factsFor, mismatch, pageOf, runRules, type Ctx } from './rules';
 import { aiKey, type Snap } from './replay';
-import { contactInputs, quizRules, type Step } from './quiz';
+import { contactInputs, quizRules, secretInputs, type Step } from './quiz';
 import { worstStep } from './funnel';
 
-export type Opts = { dir: string; signal?: AbortSignal; onStage?: (s: string) => unknown; brain?: Brain; traffic?: Traffic | null; onSnap?: (s: Snap) => unknown };
+export type Opts = { dir: string; signal?: AbortSignal; onStage?: (s: string) => unknown; brain?: Brain; traffic?: Traffic | null; onSnap?: (s: Snap) => unknown;
+  /** Общий анализ с рекламой: получает экраны и названия найденного, возвращает советы о связи с рекламой. */
+  bridge?: (scans: Scan[], found: string[]) => Promise<Item[]>;
+  /** Онбординг может состоять из одних объяснений, без вопросов. */
+  intro?: boolean;
+  /** Не спрашивать Claude о словах: ответы учебного примера написаны заранее. */
+  quiet?: boolean };
 /** Всё, что нужно на каждом шаге разбора: версия ИИ, профиль рынка и то, что накопилось по дороге. */
-type Job = { profile: Profile; brain: Brain; stage: (s: string) => Promise<void>; snap: (s: Snap) => Promise<void>; ai: Result['ai']; usage?: Usage; traffic?: Traffic | null };
+type Job = { profile: Profile; brain: Brain; stage: (s: string) => Promise<void>; snap: (s: Snap) => Promise<void>; ai: Result['ai']; usage?: Usage; traffic?: Traffic | null; bridge?: Opts['bridge']; intro?: boolean; quiet?: boolean };
 const LEVEL = { high: 3, medium: 2, low: 1 }, MAX_STEPS = 24;
-type Item = { at: number; draft: Draft };
+export type Item = { at: number; draft: Draft };
+/** Одно место, одна правка: совет о связи с рекламой важнее такого же совета о словах. */
+const without = (found: Draft[], joined: Draft[]) => found.filter(d => !(d.rule === 'headline' || d.rule === 'promise' || d.by === 'ai') || !joined.some(j => j.patch[0]?.op === 'text' && d.targets.some(t => j.targets.includes(t))));
 
 export const ready = (c: Check[]) => { const all = c.reduce((s, i) => s + i.weight, 0); return all ? Math.round(c.filter(i => i.ok).reduce((s, i) => s + i.weight, 0) / all * 100) : 0; };
 const place = (s: Scan, d: Draft) => { const e = s.els.find(e => d.targets.includes(e.id)); return s.blocks.find(b => b.id === e?.block)?.name || (d.targets[0] === s.overlay ? 'On top of the page' : ''); };
@@ -25,13 +33,13 @@ export async function analyze(input: RunInput, profile: Profile, o: Opts): Promi
   try {
     const page = await ctx.newPage(); page.on('dialog', d => d.dismiss().catch(() => {})); ctx.on('page', p => { if (p !== page) p.close().catch(() => {}); });
     const live = new Live(page, o.dir, input.device);
-    const job: Job = { profile, brain: o.brain ?? BASE, stage, snap: async s => { await o.onSnap?.(s); }, ai: 'off', traffic: o.traffic };
+    const job: Job = { profile, brain: o.brain ?? BASE, stage, snap: async s => { await o.onSnap?.(s); }, ai: 'off', traffic: o.traffic, bridge: o.bridge, intro: o.intro, quiet: o.quiet };
     return input.kind === 'quiz' ? await quiz(live, input, job) : await pages(live, input, job);
   } finally { await ctx.close().catch(() => {}); }
 }
 
 async function think(live: Live, scan: Scan, have: Draft[], job: Job, n: number) {
-  if (!aiReady() || job.ai === 'failed') return [];
+  if (!aiReady() || job.quiet || job.ai === 'failed') return [];
   try {
     const r = await advise({ scan, image: live.image()!, profile: job.profile, found: have.map(h => h.title), stat: job.traffic?.pages[n] ?? null, brain: job.brain }), u = job.usage ?? { input: 0, output: 0, usd: 0 };
     job.ai = 'ok'; job.usage = { input: u.input + r.usage.input, output: u.output + r.usage.output, usd: u.usd + r.usage.usd }; return r.drafts;
@@ -67,7 +75,8 @@ async function pages(live: Live, input: RunInput, job: Job): Promise<Result> {
     await stage(`${label}looking for problems`);
     const c: Ctx = { scan, profile, device: input.device, page: pageOf(scan, n === 0), tune }, r = runRules(c), found = [...r.drafts]; checks.push(...r.checks.map(x => ({ ...x, at: n }))); await job.snap({ n, page: c.page, scan });
     if (prev && !tune.promise?.off) { const m = mismatch(prev, c); if (m && tune.promise?.level) m.level = tune.promise.level; checks.push({ rule: 'promise', name: 'Pages continue each other', weight: 2, ok: !m, at: n }); if (m && !found.some(f => f.rule === 'headline')) found.push(m); }
-    if (aiReady()) { await stage(`${label}Claude is reading the text`); found.push(...await think(live, scan, found, job, n)); }
+    if (aiReady() || job.bridge) await stage(job.bridge ? 'Comparing the ad with the page' : `${label}Claude is reading the text`);
+    const [own, joined] = await Promise.all([aiReady() ? think(live, scan, found, job, n) : [], job.bridge && n === 0 ? job.bridge([scan], found.map(f => f.title)) : []]), extra = joined.map(j => j.draft); found.splice(0, found.length, ...extra, ...without([...found, ...own], extra));
     await stage(`${label}drawing the fixes`);
     raw.push(...await shoot(live, scan, found.map(draft => ({ at: n, draft })), n, job, worst && worst.at === n ? worst.share : 0)); prev = c;
   }
@@ -75,11 +84,11 @@ async function pages(live: Live, input: RunInput, job: Job): Promise<Result> {
 }
 
 /** Проходит квиз первым вариантом ответа. Контакты не заполняет и формы не отправляет. */
-async function walk(live: Live, url: string, visit: (s: Step, i: number) => Promise<void | false>) {
+async function walk(live: Live, url: string, visit: (s: Step, i: number) => Promise<void | false>, intro = false) {
   await live.open(url);
   for (let i = 0; i < MAX_STEPS; i++) {
     const scan = await live.scan(), options = await live.options(), next = await live.next(), inputs = scan.els.filter(e => e.role === 'input' && !e.fixed && !['radio', 'checkbox'].includes(e.type));
-    const role: Step['role'] = contactInputs(scan).length ? 'contact' : options.length > 1 || inputs.length ? 'question' : i === 0 && next ? 'start' : 'result';
+    const role: Step['role'] = contactInputs(scan).length || secretInputs(scan).length ? 'contact' : options.length > 1 || inputs.length ? 'question' : (i === 0 || intro) && next ? 'start' : 'result';
     if (await visit({ scan, options, role }, i) === false) return;
     if (role === 'contact' || role === 'result') return;
     const before = await live.sign(), was = options.map(o => o.id).join(), moved = async () => { for (let t = 0; t < 12; t++) { await live.page.waitForTimeout(100); if (await live.sign() !== before) return true; } return false; };
@@ -104,17 +113,23 @@ export function remap(d: Draft, was: Step, now: Step): Draft | null {
 async function quiz(live: Live, input: RunInput, job: Job): Promise<Result> {
   const { profile, stage, brain: { tune } } = job, url = parseUrl(input.steps[0].url).href, steps: Step[] = [], screens: Screen[] = [], items: Item[] = [], common: Check[] = [];
   await walk(live, url, async (s, i) => {
-    await stage(`Going through the quiz: screen ${i + 1}`); steps.push(s); const pic = await live.whole(`screen-${i}.webp`); await live.verify(s.scan); await job.snap({ n: i, page: 'quiz', ...s }); const q = steps.filter(x => x.role === 'question').length;
-    screens.push({ n: i, title: { start: 'Start', question: `Question ${q}`, contact: 'Contacts', result: 'Result' }[s.role], url, ...pic, view: s.scan.view, visits: null, role: s.role });
+    await stage(`Going through the ${job.intro ? 'onboarding' : 'quiz'}: screen ${i + 1}`); steps.push(s); const pic = await live.whole(`screen-${i}.webp`); await live.verify(s.scan); await job.snap({ n: i, page: 'quiz', ...s }); const q = steps.filter(x => x.role === 'question').length;
+    screens.push({ n: i, title: { start: i ? `Screen ${i + 1}` : 'Start', question: `Question ${q}`, contact: job.intro ? 'Sign-up or payment' : 'Contacts', result: job.intro ? `Screen ${i + 1}` : 'Result' }[s.role], url, ...pic, view: s.scan.view, visits: null, role: s.role });
     const r = runRules({ scan: s.scan, profile, device: input.device, page: 'quiz', tune }, items.map(x => x.draft.rule)); r.drafts.forEach(draft => items.push({ at: i, draft }));
     for (const c of r.checks) { const old = common.find(x => x.rule === c.rule); if (old) old.ok &&= c.ok; else common.push(c); }
-  });
-  if (!steps.some(s => s.role === 'question')) throw new UserError('We found no questions on this page. Give a link straight to the first screen of the quiz');
-  const r = quizRules(steps, profile, tune); items.push(...r.drafts); const raw: Awaited<ReturnType<typeof shoot>> = [], last = Math.max(...items.map(x => x.at), 0), later: { at: number; to: number }[] = [];
+  }, job.intro);
+  if (!job.intro && !steps.some(s => s.role === 'question')) throw new UserError('We found no questions on this page. Give a link straight to the first screen of the quiz');
+  const r = steps.some(s => s.role === 'question') ? quizRules(steps, profile, job.intro ? { ...tune, 'quiz-contact': { ...tune['quiz-contact'], off: true } } : tune) : { drafts: [], checks: [], notes: [] };
+  // В онбординге вход в конце это норма, а проверки написаны словами про квиз.
+  if (job.intro) { const say = (t: string) => t.replace(/\bquiz\b/g, 'onboarding'); r.notes = []; r.checks.forEach(c => { c.name = say(c.name); }); r.drafts.forEach(({ draft: d }) => { d.title = say(d.title); d.why = say(d.why); }); }
+  items.push(...r.drafts);
+  if (job.bridge) { await stage('Comparing the ad with the first screens'); const joined = await job.bridge(steps.map(s => s.scan), items.map(x => x.draft.title)); items.splice(0, items.length, ...joined, ...items.filter(x => without([x.draft], joined.filter(j => j.at === x.at).map(j => j.draft)).length)); }
+  const raw: Awaited<ReturnType<typeof shoot>> = [], last = Math.max(...items.map(x => x.at), 0), later: { at: number; to: number }[] = [];
   if (items.length) await walk(live, url, async (s, i) => {
     if (i > last + 1) return false; await stage(`Drawing the fixes: screen ${i + 1}`);
     const mine = items.filter(x => x.at === i).flatMap(x => { const draft = remap(x.draft, steps[i], s); return draft ? [{ ...x, draft }] : []; }); mine.forEach(x => { if (x.draft.skipTo !== undefined) later.push({ at: i, to: x.draft.skipTo }); }); raw.push(...await shoot(live, s.scan, mine, i, job, 0, 'quiz'));
     for (const w of later.filter(w => w.to === i)) for (const f of raw.filter(f => f.screen === w.at && f.skipTo === i)) f.after = await live.topOf(`${f.id}-b.webp`, f.before.h);
-  });
+  }, job.intro);
+  if (job.intro && steps.at(-1)!.role === 'contact') r.notes.push(`We stopped at screen ${steps.length}: it asks for contact, login or payment details, and we never fill those in. The screens after it were not analyzed.`); else if (job.intro && steps.length < 2) r.notes.push('We could not go past the first screen, so only that screen was analyzed.');
   return finish(raw, screens, [...common, ...r.checks], job, r.notes);
 }

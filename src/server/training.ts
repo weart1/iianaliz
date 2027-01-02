@@ -69,7 +69,7 @@ async function settle(run: string, key: string) {
   return true;
 }
 export async function grade(me: Me, b: { run: string; key: string; grade: Grade; reason: string | null; fix: string | null }) {
-  const r = await runRow(b.run), t = r && !r.demo && r.kind !== 'creative' && targetsOf(r.result).find(t => t.key === b.key); if (!t || !await seen(r.id)) throw new UserError('Этот совет уже не найти: разбор удалён, запущен заново или клиент отозвал согласие');
+  const r = await runRow(b.run), t = r && !r.demo && r.kind !== 'creative' && r.kind !== 'path' && targetsOf(r.result).find(t => t.key === b.key); if (!t || !await seen(r.id)) throw new UserError('Этот совет уже не найти: разбор удалён, запущен заново или клиент отозвал согласие');
   if (!GRADES[t.state].some(g => g[0] === b.grade)) throw new UserError('Такая оценка здесь не подходит');
   const fix = b.fix?.trim() || null, reason = b.grade === 'right' ? null : b.reason; if (b.grade !== 'right' && !REASONS[b.grade].includes(reason ?? '')) throw new UserError('Выберите причину'); if (b.grade === 'inexact' && !fix) throw new UserError('Напишите, как должно быть');
   const all = await sql<ReviewRow>('select * from reviews where run_id=$1 and key=$2 order by id', [b.run, b.key]), mine = all.filter(x => x.member_id === me.id).at(-1), solo = await reviewers() < 2;

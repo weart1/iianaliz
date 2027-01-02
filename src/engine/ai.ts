@@ -39,6 +39,8 @@ const GUARD = `Обязательные правила:
 export const TOUCHY = /мусульман|христиан|православн|католи|иуде|верующ|ваш[а-яё]* вер[аеу](?![а-яё])|диабет|беременн|инвалид|малоимущ|небогат|muslim|christian|jewish|catholic|diabet|pregnan|disab|low.income|muzułman|chrześcija|cukrzyc|ciąż/i;
 /** Цена Claude Opus 5.6 за миллион токенов, в долларах. Нужна только для подсчёта расхода в админке. */
 export const PRICE = { input: 4, output: 20 };
+export const spent = ({ input_tokens: input, output_tokens: output }: { input_tokens: number; output_tokens: number }): Usage => ({ input, output, usd: (input * PRICE.input + output * PRICE.output) / 1e6 });
+export const sum = (...u: (Usage | undefined)[]): Usage | undefined => u.reduce((a, b) => a && b ? { input: a.input + b.input, output: a.output + b.output, usd: a.usd + b.usd } : a ?? b, undefined);
 
 const flat = (s: string) => s.toLowerCase().replace(/[«»"'“”„]/g, '').replace(/\s+/g, ' ').trim();
 export const digits = (s: string) => s.match(/\d+(?:[.,]\d+)?/g) ?? [];

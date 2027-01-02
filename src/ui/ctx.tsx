@@ -56,7 +56,7 @@ export function useData<T>(load: () => Promise<T>, key: string, every?: (d: T) =
   return { ...state, reload: useCallback(() => bump(n => n + 1), []), set: useCallback((f: (d: T) => T) => set(s => s.data ? { ...s, data: f(s.data) } : s), []) };
 }
 
-export const KIND: Record<Kind, string> = { landing: 'Landing page', quiz: 'Quiz', funnel: 'Funnel', creative: 'Ad creative' };
+export const KIND: Record<Kind, string> = { landing: 'Landing page', quiz: 'Quiz', funnel: 'Funnel', creative: 'Ad creative', path: 'Ad + page' };
 export const LEVEL = { high: 'High impact', medium: 'Medium impact', low: 'Low impact' } as const;
 export const CERT = { fact: ['Fact', 'Measured on the page'], inference: ['Inference', 'Follows from measurements'], hypothesis: ['Hypothesis', 'Run a test: sites differ'] } as const;
 export const when = (iso: string) => new Date(iso).toLocaleString('en-US', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });

@@ -24,7 +24,7 @@ const HINT: Record<PageKind, string> = {
 export function NewRun({ kind: first = 'landing' }: { kind?: Kind }) {
   const [kind, setKind] = useState<Kind>(first);
   const head = <div className="seg" role="group" aria-label="What to analyze">{(Object.keys(KIND) as Kind[]).map(k => <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>{KIND[k]}</button>)}</div>;
-  return kind === 'creative' ? <NewCreative head={head} /> : <NewPage kind={kind} head={head} />;
+  return kind === 'creative' || kind === 'path' ? <NewCreative head={head} path={kind === 'path'} /> : <NewPage kind={kind} head={head} />;
 }
 
 function NewPage({ kind, head }: { kind: PageKind; head: ReactNode }) {
@@ -66,7 +66,7 @@ function NewPage({ kind, head }: { kind: PageKind; head: ReactNode }) {
   </form>;
 }
 
-const EX: [Kind, string, string][] = [['landing', 'Landing page analysis', 'A vague headline, a hidden button, a long form.'], ['quiz', 'Quiz analysis', 'Extra questions and contacts before the result.'], ['funnel', 'Funnel analysis', 'Where people leave and how many orders you could win back.'], ['creative', 'Ad analysis', 'Who the ad attracts, how strong it is and what to change.']];
+const EX: [Kind, string, string][] = [['landing', 'Landing page analysis', 'A vague headline, a hidden button, a long form.'], ['quiz', 'Quiz analysis', 'Extra questions and contacts before the result.'], ['funnel', 'Funnel analysis', 'Where people leave and how many orders you could win back.'], ['creative', 'Ad analysis', 'Who the ad attracts, how strong it is and what to change.'], ['path', 'Ad and page together', 'Does the page keep the promise of the ad, and for the same people?']];
 
 export function Home() {
   const { api, go, say } = useApp(), runs = useData(api.runs, 'runs', r => r.some(x => x.state === 'queued' || x.state === 'running') ? 2000 : false), [busy, setBusy] = useState<Kind | null>(null);
@@ -98,6 +98,7 @@ function Pic({ kind }: { kind: Kind }) {
     {kind === 'landing' && <path d="M156 80h14m-5-5 5 5-5 5" stroke={ink} strokeWidth="2.200" fill="none" strokeLinecap="round" strokeLinejoin="round" />}
     {kind === 'quiz' && [0, 1, 2].map(i => <g key={i} transform={`translate(${36 + i * 88} 26)`} opacity={i === 1 ? .55 : 1}><rect width="76" height="112" rx="12" fill="#fff" stroke={i === 1 ? red : '#dcdcdc'} strokeWidth={i === 1 ? 2 : 1} /><rect x="12" y="16" width="46" height="8" rx="4" fill={ink} />{[0, 1, 2].map(j => <rect key={j} x="12" y={36 + j * 22} width="52" height="15" rx="7.5" fill={i === 2 && !j ? blue : '#efefef'} />)}{i === 1 && <path d="M10 100 66 12" stroke={red} strokeWidth="2.400" />}</g>)}
     {kind === 'creative' && <><rect x="44" y="22" width="106" height="132" rx="12" fill="#fff" stroke="#dcdcdc" /><rect x="58" y="38" width="66" height="9" rx="4.5" fill={ink} /><rect x="56" y="60" width="82" height="58" rx="8" fill="none" stroke={red} strokeWidth="2" strokeDasharray="5 4" /><circle cx="97" cy="83" r="11" fill={soft} /><path d="M76 112a21 17 0 0 1 42 0" fill={soft} /><rect x="58" y="130" width="48" height="10" rx="5" fill={soft} />{[22, 48, 76, 52, 28, 12].map((h, i) => <rect key={i} x={176 + i * 19} y={132 - h} width="14" height={h} rx="4" fill={blue} opacity={i === 2 ? 1 : .42} />)}<rect x="176" y="138" width="109" height="2" fill={soft} /></>}
+    {kind === 'path' && <><rect x="36" y="28" width="92" height="118" rx="12" fill="#fff" stroke="#dcdcdc" /><rect x="50" y="44" width="60" height="9" rx="4.5" fill={ink} /><rect x="50" y="64" width="64" height="42" rx="8" fill="#efefef" /><rect x="50" y="118" width="40" height="13" rx="6.5" fill={blue} /><rect x="196" y="16" width="92" height="158" rx="12" fill="#fff" stroke="#dcdcdc" /><rect x="210" y="34" width="60" height="9" rx="4.5" fill={ink} /><rect x="210" y="52" width="46" height="6" rx="3" fill={soft} /><rect x="210" y="68" width="50" height="15" rx="7.5" fill={blue} /><rect x="210" y="98" width="64" height="44" rx="8" fill="#efefef" /><path d="M136 48h52" stroke={blue} strokeWidth="2.400" strokeLinecap="round" /><path d="M136 86h52" stroke={red} strokeWidth="2.400" strokeDasharray="5 5" strokeLinecap="round" /><path d="M136 124h52" stroke={blue} strokeWidth="2.400" strokeLinecap="round" /></>}
     {kind === 'funnel' && [236, 150, 58, 26].map((w, i) => <g key={i} transform={`translate(44 ${24 + i * 30})`}><rect width="236" height="20" rx="4" fill="#ececec" /><rect width={w} height="20" rx="4" fill={i === 2 ? red : blue} /></g>)}
   </svg></span>;
 }

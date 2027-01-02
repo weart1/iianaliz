@@ -7,7 +7,7 @@ import { DEMOS, DEMO_PROFILE } from '../engine/demo';
 import { UserError, parseUrl } from '../engine/safety';
 import { fill } from '../engine/traffic';
 import { trafficFor } from './analytics';
-import { runCreative } from './creatives';
+import { runCreative, runPath } from './creatives';
 import { sql } from './db';
 import { note } from './journal';
 import { refund, spend } from './products';
@@ -18,6 +18,8 @@ const LIMIT_MS = 6 * 60_000;
 export const EMPTY: Profile = { name: '', product: '', offer: '', country: '', language: '', audience: '', price: null, period: '', currency: '', income: null, culture: '' };
 const g = globalThis as { __worker?: boolean };
 
+/** Файлы рекламы лежат в папке анализа: второй раз их взять неоткуда. Таких анализов нет в очереди экспертов и в пробных версиях. */
+const files = (k: Kind): k is 'creative' | 'path' => k === 'creative' || k === 'path';
 /** Сколько страниц тарифа займёт анализ. Учебные примеры бесплатны. */
 const cost = (steps: RunInput['steps'], demo: boolean) => demo ? 0 : steps.filter(s => s.url).length;
 // Кабинет по умолчанию основной. Забытый параметр покажет пустоту, а не чужие данные.
@@ -57,8 +59,8 @@ export const createDemo = (k: PageKind, p = PROJECT) => createRun(structuredClon
 /** Оценённый разбор остаётся как есть: на него ссылаются примеры. Вместо него запускается новый. */
 export async function retryRun(id: string, p = PROJECT): Promise<string | null> {
   const old = await getRun(id, p); if (!old || (old.state !== 'done' && old.state !== 'failed')) return null;
-  if (old.kind !== 'creative' && (await sql('select 1 from reviews where run_id=$1 limit 1', [id])).length) return createRun({ kind: old.kind, device: old.device, title: old.title, steps: old.steps, about: old.profile.about }, old.demo, p);
-  await spend(p, id, old.kind === 'creative' ? +!old.demo : cost(old.steps, old.demo));
+  if (!files(old.kind) && (await sql('select 1 from reviews where run_id=$1 limit 1', [id])).length) return createRun({ kind: old.kind, device: old.device, title: old.title, steps: old.steps, about: old.profile.about }, old.demo, p);
+  await spend(p, id, old.demo ? 0 : old.kind === 'path' ? 2 : old.kind === 'creative' ? 1 : cost(old.steps, false));
   const r = await sql("update runs set state='queued', stage='Waiting in the queue', error=null, result=null, finished_at=null, created_at=now() where id=$1 and state in ('done','failed') returning id", [id]);
   if (r.length) { await sql('delete from decisions where run_id=$1', [id]); await sql('delete from scans where run_id=$1', [id]); void work(); } return r.length ? id : null;
 }
@@ -78,19 +80,18 @@ export async function work() {
   if (g.__worker) return; g.__worker = true;
   try {
     for (;;) {
-      const [r] = await sql<Row>("update runs set state='running', stage=case when kind='creative' then 'Opening your creative' else 'Getting the browser ready' end where id=(select r.id from runs r join projects p on p.id=r.project_id left join accounts a on a.id=p.account_id where r.state='queued' order by coalesce(a.plan='elite',false) desc, r.created_at limit 1 for update of r skip locked) returning *");
+      const [r] = await sql<Row>("update runs set state='running', stage=case when kind in ('creative','path') then 'Opening your creative' else 'Getting the browser ready' end where id=(select r.id from runs r join projects p on p.id=r.project_id left join accounts a on a.id=p.account_id where r.state='queued' order by coalesce(a.plan='elite',false) desc, r.created_at limit 1 for update of r skip locked) returning *");
       if (!r) break; const dir = path.join(SHOTS, r.id); let timer: NodeJS.Timeout | undefined;
       try {
-        // У креатива в папке лежат файлы клиента: второй раз их взять неоткуда.
-        if (r.kind !== 'creative') await rm(dir, { recursive: true, force: true });
+        if (!files(r.kind)) await rm(dir, { recursive: true, force: true });
         const brain = await liveBrain(); await sql('update runs set version=$2 where id=$1', [r.id, brain.version]);
         const stop = new AbortController(), late = new Promise<never>((_, no) => { timer = setTimeout(() => { stop.abort(); no(new UserError(r.kind === 'creative' ? 'This takes too long. Please try again' : 'The page takes too long to respond. Try again or use fewer steps')); }, LIMIT_MS); });
         const stage = (s: string) => sql("update runs set stage=$2 where id=$1 and state='running'", [r.id, s]), kind = r.kind;
         const traffic = r.demo || kind === 'creative' ? null : await trafficFor(r.project_id, r.steps.map(s => s.url), r.device);
-        const result = await Promise.race([kind === 'creative' ? runCreative(dir, r.creative!, r.profile, r.demo, stage) : analyze({ kind, device: r.device, title: r.title, steps: kind === 'funnel' ? fill(r.steps, traffic) : r.steps }, r.profile, { dir, traffic, signal: stop.signal, brain, onSnap: s => stop.signal.aborted ? undefined : saveSnap(r.id, s), onStage: stage }), late]);
+        const result = await Promise.race([kind === 'creative' ? runCreative(dir, r.creative!, r.profile, r.demo, stage) : kind === 'path' ? runPath(dir, r.creative!, { url: r.steps[0].url, device: r.device, title: r.title }, r.profile, r.demo, { traffic, signal: stop.signal, brain, onStage: stage }) : analyze({ kind, device: r.device, title: r.title, steps: kind === 'funnel' ? fill(r.steps, traffic) : r.steps }, r.profile, { dir, traffic, signal: stop.signal, brain, onSnap: s => stop.signal.aborted ? undefined : saveSnap(r.id, s), onStage: stage }), late]);
         await sql("update runs set state='done', stage='', result=$2, finished_at=now() where id=$1", [r.id, JSON.stringify(result)]);
         if (result.usage) await sql("insert into usage(what,version,input,output,usd) values ('run',$1,$2,$3,$4)", [brain.version, result.usage.input, result.usage.output, result.usage.usd]);
-        if (kind !== 'creative') await shadow(r.id).catch(e => console.error('Пробная версия не посчиталась:', e));
+        if (!files(kind)) await shadow(r.id).catch(e => console.error('Пробная версия не посчиталась:', e));
       } catch (e) {
         if (!(e instanceof UserError)) console.error('Разбор не удался:', e);
         await sql("update runs set state='failed', stage='', error=$2, finished_at=now() where id=$1", [r.id, e instanceof UserError ? e.message : 'Something went wrong on our side. Please run the analysis again']); await refund(r.id);

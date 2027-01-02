@@ -5,10 +5,11 @@ import { z } from 'zod';
 import { brief, marketLines } from '../engine/brief';
 import { PLANS } from '../engine/plans';
 import { UserError, parseUrl } from '../engine/safety';
-import { GENDER, ageText, score, spendText } from '../engine/spots';
-import type { Finding, Profile, Run } from '../engine/types';
+import { GENDER, ageText, score, spendText, together } from '../engine/spots';
+import { peopleLine } from '../engine/path';
+import type { AdCopy, Finding, Profile, Run } from '../engine/types';
 import { homeOf } from './accounts';
-import { creativeFrom } from './creatives';
+import { Lead, creativeFrom } from './creatives';
 import { grab } from './grab';
 import { ProfileIn } from './http';
 import { cabinet, idsOf } from './products';
@@ -18,7 +19,7 @@ const WAIT_MS = 40_000, ABOUT = `Upvertly analyzes landing pages, quizzes, funne
 
 How to work with it:
 1. Call list_products to see the product, its market and how many pages are left on the plan.
-2. Call analyze_page or analyze_ad. Each page or ad uses one page of the plan, so confirm with the user before you run more than they asked for.
+2. Call analyze_page or analyze_ad. To check whether an ad and the page it leads to work together, pass leads_to to analyze_ad. Each page or ad uses one page of the plan, an ad with its page uses two, so confirm with the user before you run more than they asked for.
 3. If the state is "queued" or "running", call get_analysis with the same id until it is "done". Do not start the analysis again.
 4. Show the user the suggestions, then use get_brief to get the task and make the changes in their code.
 5. After a change is made, call mark_suggestion with "done". When the user disagrees, mark it "dismissed".
@@ -31,13 +32,15 @@ const safe = <A,>(fn: (a: A, signal: AbortSignal) => Promise<CallToolResult>) =>
   try { return await fn(a, ctx.mcpReq.signal); } catch (e) { const known = e instanceof UserError; if (!known) console.error('MCP:', e); return { isError: true, content: [{ type: 'text', text: known ? e.message : 'Something went wrong on our side. Please try again' }] }; }
 };
 
-const point = (r: Run, f: Finding) => ({ id: f.id, title: f.title, impact: f.level, certainty: f.certainty, where: [r.result!.screens.length > 1 && r.result!.screens[f.screen]?.title, f.where].filter(Boolean).join(', '), now: f.remove, change_to: f.replace, why: f.why, status: f.status, ...(f.evidence.length ? { evidence: f.evidence.map(e => e.join(': ')) } : {}), ...(f.source ? { source: f.source.url } : {}) });
+const copy = (x: AdCopy) => ({ idea: x.angle, ...(x.headline ? { headline: x.headline } : {}), text: x.text, button: x.button, why: x.why });
+const point = (r: Run, f: Finding) => ({ id: f.id, ...(r.kind === 'path' ? { change_in: r.result!.screens[f.screen]?.side === 'ad' ? 'ad' : 'page' } : {}), title: f.title, impact: f.level, certainty: f.certainty, where: [r.result!.screens.length > 1 && r.result!.screens[f.screen]?.title, f.where].filter(Boolean).join(', '), now: f.remove, change_to: f.replace, why: f.why, status: f.status, ...(f.evidence.length ? { evidence: f.evidence.map(e => e.join(': ')) } : {}), ...(f.source ? { source: f.source.url } : {}) });
 function report(r: Run, site: string) {
-  const d = r.result, c = d?.creative, head = { id: r.id, kind: r.kind, title: r.title, state: r.state, link: `${site}/run/${r.id}` };
+  const d = r.result, c = d?.creative, p = d?.path, head = { id: r.id, kind: r.kind, title: r.title, state: r.state, link: `${site}/run/${r.id}` };
   if (r.state === 'failed') return { ...head, error: r.error, note: 'Nothing was taken from the plan.' }; if (!d) return { ...head, stage: r.stage, next: 'Not ready yet. Call get_analysis with this id again.' };
   return {
     ...head, created: r.createdAt, ...(r.steps.some(s => s.url) ? { pages: r.steps.filter(s => s.url).map(s => s.url), device: r.device } : {}), ...(r.demo ? { note: 'This is a sample with made-up data.' } : {}), market: marketLines(r.profile),
-    ...(c ? { score: `${score(c.marks)} of 100`, people_notice_first: c.seen, people_understand: c.message, marks: c.marks.map(m => `${m.name}: ${m.value} of 5. ${m.why}`), audience: { who: c.audience.who, age: `${ageText(c.audience.ages)}. ${c.audience.ageWhy}`, gender: `${GENDER[c.audience.gender + 2]}. ${c.audience.genderWhy}`, spending_level: `${spendText(c.audience.spend)}. ${c.audience.spendWhy}`, interests: c.audience.interests, not_for: c.audience.miss }, match_with_buyers: c.match, versions_to_test: c.variants, audience_note: 'This is a reading of the ad itself, not delivery statistics.' } : { checks_passed: `${d.checks.filter(x => x.ok).length} of ${d.checks.length}` }),
+    ...(p ? { ad_and_page_together: `${together(p.threads)} of 100`, summary: p.sum, fix_first: p.first, fix_first_why: p.firstWhy, connections: p.threads.map(t => ({ name: t.name, mark: t.value ? `${t.value} of 5` : 'cannot be judged', ad: t.ad, page: t.page, why: t.why })), what_people_think: p.journey.map(j => ({ step: j.stage, thought: j.thought, risk_of_leaving: j.risk })), page_speaks_to: `${p.audience.who}. ${peopleLine(p.audience)}`, audience_gap: p.gap, page_checks_passed: `${d.checks.filter(x => x.side === 'page' && x.ok).length} of ${d.checks.filter(x => x.side === 'page').length}` } : {}),
+    ...(c ? { [p ? 'ad_score' : 'score']: `${score(c.marks)} of 100`, people_notice_first: c.seen, people_understand: c.message, marks: c.marks.map(m => `${m.name}: ${m.value} of 5. ${m.why}`), audience: { who: c.audience.who, age: `${ageText(c.audience.ages)}. ${c.audience.ageWhy}`, gender: `${GENDER[c.audience.gender + 2]}. ${c.audience.genderWhy}`, spending_level: `${spendText(c.audience.spend)}. ${c.audience.spendWhy}`, interests: c.audience.interests, not_for: c.audience.miss }, match_with_buyers: c.match, versions_to_test: c.variants, ...(c.copy ? { text_next_to_ad: { now: c.input.text, problems: c.copy.issues, ...(c.copy.better ? { better: copy(c.copy.better) } : {}), other_ideas: c.copy.options.map(copy) } } : {}), audience_note: 'This is a reading of the ad itself, not delivery statistics.' } : { checks_passed: `${d.checks.filter(x => x.ok).length} of ${d.checks.length}` }),
     suggestions: d.findings.map(f => point(r, f)), ...(d.screens.some(s => s.visits !== null) ? { visitors: d.screens.map(s => ({ step: s.title, people: s.visits })) } : {}), ...(d.notes.length ? { notes: d.notes } : {})
   };
 }
@@ -68,7 +71,7 @@ export function build(who: number | null, site: string) {
     // Повторный вызов после обрыва связи не должен тратить страницы второй раз.
     const twin = (await listRuns(p)).find(r => (r.state === 'queued' || r.state === 'running') && key(r) === key({ kind: a.kind, device: a.device, steps })); return wait(twin?.id ?? await createRun({ kind: a.kind, device: a.device, title: '', about: a.about, steps }, false, p), stop);
   }));
-  s.registerTool('analyze_ad', { title: 'Analyze an ad creative', description: 'Tells who an ad will attract (age, gender, spending level), how strong it is and what to change. Needs public links to the pictures. Uses one page of the plan. Files from the computer and videos can only be uploaded on the site.', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }, inputSchema: z.object({ product, pictures: z.array(z.string().min(3).max(2000)).min(1).max(6).describe('Public picture links. Several links mean a carousel'), placement: z.enum(['feed', 'story', 'youtube', 'display']).default('feed').describe('feed: Instagram and Facebook. story: Stories, Reels, TikTok'), ad_text: z.string().max(2000).default('').describe('Text shown next to the picture'), title: z.string().max(120).default(''), about }) }, safe(async (a, stop) => { const p = await pick(a.product); return wait(await creativeFrom(await Promise.all(a.pictures.map(u => grab(u))), { spot: a.placement, text: a.ad_text, about: a.about, title: a.title }, p), stop); }));
+  s.registerTool('analyze_ad', { title: 'Analyze an ad creative', description: 'Tells who an ad will attract (age, gender, spending level), how strong it is, what to change and which text to put next to it. With leads_to it also opens the landing page, quiz or onboarding behind the ad and checks whether they work as one path: promise, price, audience, next step. Needs public links to the pictures. Uses one page of the plan, or two with leads_to. Files from the computer and videos can only be uploaded on the site.', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }, inputSchema: z.object({ product, pictures: z.array(z.string().min(3).max(2000)).min(1).max(6).describe('Public picture links. Several links mean a carousel'), placement: z.enum(['feed', 'story', 'youtube', 'display']).default('feed').describe('feed: Instagram and Facebook. story: Stories, Reels, TikTok'), ad_text: z.string().max(2000).default('').describe('Text shown next to the picture'), title: z.string().max(120).default(''), leads_to: Lead.describe('The page people open after the click').optional(), about }) }, safe(async (a, stop) => { const p = await pick(a.product); return wait(await creativeFrom(await Promise.all(a.pictures.map(u => grab(u))), { spot: a.placement, text: a.ad_text, about: a.about, title: a.title, page: a.leads_to }, p), stop); }));
   s.registerTool('get_analysis', { title: 'Open an analysis', description: 'Full result of one analysis: suggestions with their ids, reasons and certainty. If it is still running, waits up to 40 seconds.', annotations: READ, inputSchema: z.object({ id }) }, safe((a, stop) => wait(a.id, stop)));
   s.registerTool('show_suggestion', { title: 'Show a suggestion on the page', description: 'Pictures for one suggestion: the spot as it is now and, when we could render it, how it looks after the fix.', annotations: READ, inputSchema: z.object({ id, suggestion: z.string().max(40).describe('Suggestion id from get_analysis') }) }, safe(async a => {
     const r = await open(a.id), f = one(r, a.suggestion), pic = async (n: string): Promise<{ type: 'image'; mimeType: string; data: string }> => ({ type: 'image', mimeType: 'image/webp', data: (await readFile(path.join(SHOTS, r.id, n)).catch(() => { throw new UserError('The picture is no longer stored'); })).toString('base64') });

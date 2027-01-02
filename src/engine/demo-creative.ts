@@ -24,6 +24,15 @@ export const DEMO_CREATIVE: { title: string; file: string; input: CreativeInput;
       interests: ['Remote work', 'Productivity', 'Home coffee', 'Morning routines'], not_for: 'Coffee lovers who choose beans by taste: they see nothing about the coffee itself.'
     },
     match: { level: 'partly', why: 'People who work from home will see themselves here, but nothing says it is for those who drink 2–3 cups a day.' }, limited_category: 'none',
+    copy: {
+      issues: ['“Start your day right” could be about anything: a gym, an app or a mattress.', 'It does not say that you sell coffee beans by subscription.', 'The reason to choose you, roasted the day you ship, is missing.'],
+      better: { angle: 'Your text, fixed', headline: 'Roasted the day we ship', text: 'Fresh coffee beans every month, roasted the day we ship. For mornings that start at your desk.', button: 'Shop now', why: 'Names the product in the first line and gives the reason to choose it. Your first sentence said neither.' },
+      options: [
+        { angle: 'The problem', headline: 'Fresh beans every month', text: 'Third cup and still not awake? Maybe the beans are old. Ours are roasted the day we ship.', button: 'Learn more', why: 'Speaks to people who already drink a lot of coffee at home.' },
+        { angle: 'Proof', headline: 'Roasted the day we ship', text: 'Every bag is roasted the day we ship it. Fresh coffee beans every month.', button: 'Shop now', why: 'For people who compare beans: one clear fact and no big words.' },
+        { angle: 'The price', headline: 'Coffee from $24 a month', text: 'Good coffee at home for $24 a month. Fresh beans, roasted the day we ship.', button: 'Subscribe', why: 'The price is a small part of your buyers’ income, so it helps to say it openly.' }
+      ]
+    },
     advice: [
       { title: 'There is no coffee in a coffee ad', part: 'Picture', box: { frame: 0, x: 420, y: 1110, w: 460, h: 125 }, missing: false, now: 'A notebook lies in the best spot on the desk', todo: 'Put a cup and an open bag of beans here, close to the camera.', new_text: '', why: 'People scroll in about a second. If they do not see the product, they do not know the ad is for them.', level: 'high', certainty: 'inference' },
       { title: 'The headline does not say what you sell', part: 'Headline', box: { frame: 0, x: 66, y: 146, w: 762, h: 218 }, missing: false, now: '“Better mornings start here”', todo: 'Name the product and the reason to choose it.', new_text: 'Fresh coffee beans, roasted the day we ship', why: 'The strongest thing you have is at the bottom in small print. It should be the first thing people read.', level: 'high', certainty: 'inference' },

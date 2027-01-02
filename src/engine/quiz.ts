@@ -11,6 +11,8 @@ const SENSITIVE = /возраст|сколько (вам )?лет|вес\b|ве�
 const TIME = /\d+[\s-]*(минут|мин\b|секунд|сек\b|minute|min\b|second|sekund)/i;
 
 export const contactInputs = (s: Scan) => s.els.filter(e => e.role === 'input' && (['email', 'tel'].includes(e.type) || CONTACT.test(e.name + ' ' + e.text)));
+/** Пароль и карта: на таком экране останавливаемся и ничего не вписываем. */
+export const secretInputs = (s: Scan) => s.els.filter(e => e.role === 'input' && (e.type === 'password' || /card.?(number|no)|cardnumber|\bcc.?(num|number|exp)|\bcvv|\bcvc|\biban|номер карты|numer karty/i.test(`${e.name} ${e.text}`)));
 const ask = (s: Step) => s.scan.els.find(e => e.role === 'h1')?.text ?? s.scan.els.find(e => e.role === 'heading')?.text ?? s.scan.els.find(e => e.role === 'text')?.text ?? '';
 const head = (s: Step) => s.scan.els.find(e => e.role === 'h1' || e.role === 'heading') ?? s.scan.els[0];
 

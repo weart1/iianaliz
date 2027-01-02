@@ -186,7 +186,7 @@ window.__an = (() => {
       const best = list.map(e => list.filter(x => Math.abs(x.offsetHeight - e.offsetHeight) < 10 && Math.abs(x.offsetWidth - e.offsetWidth) < 60)).sort((a, b) => b.length - a.length)[0] || [];
       return best.length > 1 ? best.map(e => ({ id: idOf(e, 'e'), text: clean(e.innerText).slice(0, 120), ...box(e) })) : [];
     },
-    next: () => { const e = [...document.querySelectorAll(ACTION)].filter(e => shown(e) && !e.disabled && !e.closest('nav,footer')).find(e => /^(далее|дальше|продолжить|следующ|начать|пройти|подобрать|узнать|показать|пропустить|next|continue|start|begin|skip|get started|dalej|rozpocznij)/i.test(clean(e.innerText || e.value))); return e ? { id: idOf(e, 'e'), text: clean(e.innerText || e.value) } : null; },
+    next: () => { const e = [...document.querySelectorAll(ACTION)].filter(e => shown(e) && !e.disabled && !e.closest('nav,footer')).find(e => /^(далее|дальше|продолжить|следующ|начать|пройти|подобрать|узнать|показать|пропустить|next|continue|start|begin|skip|get started|dalej|rozpocznij)/i.test(clean(e.innerText || e.value)) && !/google|apple|facebook|microsoft|linkedin|\bsso\b/i.test(clean(e.innerText || e.value))); return e ? { id: idOf(e, 'e'), text: clean(e.innerText || e.value) } : null; },
     sign: () => clean(document.body.innerText).slice(0, 3000)
   };
 })();

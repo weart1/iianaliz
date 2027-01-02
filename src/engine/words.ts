@@ -20,7 +20,7 @@ export const similar = (a: string, b: string) => { const x = stems(a); return x.
 
 export type Lang = 'ru' | 'en' | 'pl';
 /** Считаем долю букв: одно слово «Русский» в меню языков ещё не делает страницу русской. */
-export const langOf = (s: Scan): Lang => { const n = (r: RegExp) => s.text.match(r)?.length ?? 0, all = n(/\p{L}/gu) || 1; return n(/[а-яё]/gi) / all > .3 ? 'ru' : n(/[ąęłńśźż]/gi) / all > .01 ? 'pl' : 'en'; };
+export const langOf = (s: Pick<Scan, 'text'>): Lang => { const n = (r: RegExp) => s.text.match(r)?.length ?? 0, all = n(/\p{L}/gu) || 1; return n(/[а-яё]/gi) / all > .3 ? 'ru' : n(/[ąęłńśźż]/gi) / all > .01 ? 'pl' : 'en'; };
 
 /** Тексты, которые движок вставляет в копию страницы. Пишутся на языке самой страницы. */
 export const SAY: Record<Lang, Record<string, string>> = {

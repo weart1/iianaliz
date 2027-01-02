@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useAct, useApp, useData, when } from './ctx';
 import { Icon } from './icons';
 
-const ASK = ['Analyze my landing page and fix it in this project', 'Which suggestions in my last analysis matter most, and why?', 'Who will this ad attract? Here is the link to the picture', 'Fill in my product and market from this code, and show me before you save'];
+const ASK = ['Analyze my landing page and fix it in this project', 'Which suggestions in my last analysis matter most, and why?', 'Who will this ad attract? Here is the link to the picture', 'Does this ad match the page it leads to? Here are both links', 'Fill in my product and market from this code, and show me before you save'];
 /** Подключение Claude. Показываем только то, что нужно сделать, по одному шагу. */
 export function ClaudePage() {
   const { api, say } = useApp(), q = useData(api.links, 'links', () => document.hidden ? 15_000 : 5_000), { busy, run } = useAct(), [way, setWay] = useState<'code' | 'app'>('code'), d = q.data;
