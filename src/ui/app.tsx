@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Kind } from '../engine/types';
 import { Provider, Link, useApp, type Api } from './ctx';
 import { Analytics, PlanPage, Products } from './cabinet';
+import { ClaudePage } from './claude';
 import { Icon } from './icons';
 import { Home, NewRun } from './home';
 import { Report } from './report';
@@ -13,7 +14,7 @@ import { ROLES, can, type Views } from '../admin/shared';
 const NAV: Nav[] = [
   ['/', 'Home', 'home'],
   ['/runs', 'Analyses', 'inbox', [['/runs/landing', 'Landing pages'], ['/runs/quiz', 'Quizzes'], ['/runs/funnel', 'Funnels'], ['/runs/creative', 'Ad creatives']]],
-  ['/ideas', 'Suggestions', 'bulb'], ['/briefs', 'Briefs', 'file'], ['/market', 'Market & product', 'globe'], ['/analytics', 'Analytics', 'gauge'], ['/plan', 'Plan', 'coins'], ['/privacy', 'Data & privacy', 'shield']
+  ['/ideas', 'Suggestions', 'bulb'], ['/briefs', 'Briefs', 'file'], ['/market', 'Market & product', 'globe'], ['/analytics', 'Analytics', 'gauge'], ['/claude', 'Claude', 'spark'], ['/plan', 'Plan', 'coins'], ['/privacy', 'Data & privacy', 'shield']
 ];
 const Mark = () => <svg className="mark" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#29a5db" /><path d="M8 19v-5M14 19V9M20 19v-7" stroke="#fff" strokeWidth="3.2" strokeLinecap="round" /></svg>;
 
@@ -48,6 +49,7 @@ function Route() {
   if (a === 'brief' && b) return <BriefPage key={b} id={b} />;
   if (a === 'market') return <Market />;
   if (a === 'analytics') return <Analytics />;
+  if (a === 'claude') return <ClaudePage />;
   if (a === 'plan') return <PlanPage />;
   if (a === 'privacy') return <Privacy />;
   if (a === 'admin') return <div lang="ru"><Admin page={b} /></div>;

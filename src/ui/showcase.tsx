@@ -23,6 +23,7 @@ const api: Api = {
   decide: async (id, finding, status) => { const f = data.runs.find(r => r.id === id)?.result?.findings.find(f => f.id === finding); if (f) f.status = status; }, file: (id, n) => `shots/${id}/${n}`,
   products: async () => ({ items: [], current: '', plan: null }), addProduct: async () => stop(), pickProduct: async () => stop(), removeProduct: async () => stop(),
   analytics: async () => null, connect: async () => stop(), disconnect: async () => stop(), pages: async () => [],
+  links: async () => ({ url: 'https://example.com/mcp', hosted: true, items: [] }), unlink: async () => stop(),
   account: async () => ({ email: null, hosted: false }), signOut: async () => {}, removeAccount: async () => {},
   consent: async () => structuredClone(data.admin.consents), saveConsent: async () => stop(),
   admin: { get: view as Api['admin']['get'], post: (async (a: string, b: { run: string; key: string }) => a === 'grade' ? void graded.add(`${b.run} ${b.key}`) : stop()) as Api['admin']['post'] }

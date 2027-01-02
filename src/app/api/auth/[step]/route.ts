@@ -13,7 +13,7 @@ export const GET = (req: Request, c: C) => handle(async () => {
   if (step === 'google' && open && a.google()) { const g = a.googleStart(req, a.pageOf(q.get('url'))); return go(g.url, a.setCookie(req, a.OAUTH, g.keep, 600)); }
   if (step === 'callback' && open && a.google()) {
     const drop = a.setCookie(req, a.OAUTH, '', 0);
-    try { const r = await a.googleBack(req, q); return go(a.origin(req) + r.to, drop, inside(req, r.token)); }
+    try { const r = await a.googleBack(req, q); return go(a.origin(req) + a.resumeTo(req, r.to), drop, a.setCookie(req, a.NEXT, '', 0), inside(req, r.token)); }
     catch (e) { if (!(e instanceof UserError)) console.error(e); return go(`${a.origin(req)}/login?error=${encodeURIComponent(e instanceof UserError ? e.message : 'Something went wrong. Please try again.')}`, drop); }
   }
   return fail('Not found', 404);
@@ -21,7 +21,7 @@ export const GET = (req: Request, c: C) => handle(async () => {
 export const POST = (req: Request, c: C) => handle(async () => {
   const { step } = await c.params; if (!a.hosted()) return fail('Not found', 404);
   if (step === 'email') { const p = z.object({ email: z.string().trim().max(200).pipe(z.email()), url: z.string().max(2000).default('') }).safeParse(await req.json()); if (!p.success) return fail('Please check the email address.'); await a.sendLink(req, p.data.email, a.pageOf(p.data.url)); return json({ ok: true }); }
-  if (step === 'verify') { const { token } = z.object({ token: z.string().max(100) }).parse(await req.json()), r = await a.useLink(token), res = json({ to: r.to }); res.headers.set('set-cookie', inside(req, r.token)); return res; }
+  if (step === 'verify') { const { token } = z.object({ token: z.string().max(100) }).parse(await req.json()), r = await a.useLink(token), res = json({ to: a.resumeTo(req, r.to) }); res.headers.append('set-cookie', a.setCookie(req, a.NEXT, '', 0)); res.headers.append('set-cookie', inside(req, r.token)); return res; }
   if (step === 'logout') { await a.leave(req); const res = json({ ok: true }); res.headers.set('set-cookie', a.setCookie(req, a.SESSION, '', 0)); return res; }
   return fail('Not found', 404);
 });

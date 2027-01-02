@@ -10,7 +10,7 @@ import { idsOf } from './products';
 import { createRun, getProfile } from './runs';
 import { PROJECT, SHOTS, seen } from './training';
 
-export const SESSION = 'upvertly_session', OAUTH = 'upvertly_oauth', PRODUCT = 'upvertly_product', DAYS = 30;
+export const SESSION = 'upvertly_session', OAUTH = 'upvertly_oauth', NEXT = 'upvertly_next', PRODUCT = 'upvertly_product', DAYS = 30;
 const LINK_MIN = 20;
 /** Нет входа в кабинет. */
 export class SignedOut extends Denied { constructor() { super('Please log in', 401); this.name = 'SignedOut'; } }
@@ -42,7 +42,10 @@ export async function workspace(req: Request): Promise<string> {
 }
 /** Продукт, которому принадлежит анализ. Ссылка на анализ открывается, даже если выбран другой продукт того же кабинета. */
 export async function holder(req: Request, run: string): Promise<string> {
-  const a = await owner(req), [r] = await sql<{ project_id: string }>('select r.project_id from runs r join projects p on p.id=r.project_id where r.id=$1 and p.account_id is not distinct from $2', [run, a?.id ?? null]); return r?.project_id ?? '';
+  return homeOf((await owner(req))?.id ?? null, run);
+}
+export async function homeOf(account: number | null, run: string): Promise<string> {
+  const [r] = await sql<{ project_id: string }>('select r.project_id from runs r join projects p on p.id=r.project_id where r.id=$1 and p.account_id is not distinct from $2', [run, account]); return r?.project_id ?? '';
 }
 export async function whoami(req: Request): Promise<{ email: string | null; hosted: boolean }> { return { email: (await owner(req))?.email ?? null, hosted: hosted() }; }
 
@@ -77,6 +80,8 @@ export async function enter(p: Person) {
 export async function landOn(project: string, page: string) {
   if (!page) return '/'; try { return `/run/${await createRun({ kind: 'landing', device: 'phone', title: '', steps: [{ title: '', url: page, visits: null }] }, false, project)}`; } catch (e) { if (!(e instanceof UserError)) console.error(e); return '/new'; }
 }
+/** Человек входил, чтобы подключить Claude: возвращаем его к этому вопросу. Адрес всегда наш, меняются только параметры. */
+export const resumeTo = (req: Request, to: string) => { const n = cookie(req, NEXT); return n ? `/connect?${new URLSearchParams(Buffer.from(n, 'base64url').toString())}` : to; };
 export const pageOf = (raw: string | null | undefined) => { try { return raw?.trim() ? parseUrl(raw.slice(0, 2000)).href : ''; } catch { return ''; } };
 export async function leave(req: Request) { const t = cookie(req, SESSION); if (t) await sql('delete from account_sessions where token=$1', [digest(t)]); }
 export async function removeAccount(req: Request) {

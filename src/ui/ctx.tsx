@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Kind, Profile, Run, RunInput, ServiceId, Status } from '../engine/types';
 import type { Connection, PageRow } from '../server/analytics';
+import type { Links } from '../server/links';
 import type { Cabinet } from '../server/products';
 import type { Views } from '../admin/shared';
 
@@ -19,6 +20,7 @@ export type Api = {
   account: () => Promise<{ email: string | null; hosted: boolean }>; signOut: () => Promise<unknown>; removeAccount: () => Promise<unknown>;
   products: () => Promise<Cabinet>; addProduct: (name: string) => Promise<unknown>; pickProduct: (id: string) => Promise<unknown>; removeProduct: (id: string) => Promise<unknown>;
   analytics: () => Promise<Connection | null>; connect: (service: ServiceId, settings: Record<string, string>, secret: string) => Promise<Connection | null>; disconnect: () => Promise<unknown>; pages: () => Promise<PageRow[]>;
+  links: () => Promise<Links>; unlink: (id: number) => Promise<unknown>;
   /** Витрина: готовые примеры без сервера. */
   showcase?: boolean;
 };

@@ -173,6 +173,16 @@ NGINX
 		proxy_set_header X-Forwarded-For \$remote_addr;
 		proxy_read_timeout 300s;
 	}
+	# Claude входит по своему ключу, поэтому здесь заголовок с ключом доходит до платформы.
+	location = /mcp {
+		proxy_pass http://127.0.0.1:$port;
+		proxy_http_version 1.1;
+		proxy_set_header Host \$host;
+		proxy_set_header X-Forwarded-Proto https;
+		proxy_set_header X-Forwarded-For \$remote_addr;
+		proxy_buffering off;
+		proxy_read_timeout 300s;
+	}
 	location ~ ^/(admin|api/admin)(/|\$) {
 		auth_basic "Upvertly";
 		auth_basic_user_file /etc/nginx/iianaliz.htpasswd;

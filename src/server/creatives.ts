@@ -39,6 +39,12 @@ export async function createCreative(req: Request, p = PROJECT) {
   const m = Meta.parse(JSON.parse(typeof raw === 'string' ? raw : '')); if (!files.length || files.length !== m.frames.length) throw new UserError('Add a picture or a video'); if (files.reduce((s, f) => s + f.size, 0) > MAX.bytes) throw new UserError('The file is too large');
   await getProfile(p); return save(p, await Promise.all(files.map(async f => Buffer.from(await f.arrayBuffer()))), m, await getProfile(p), false);
 }
+/** Картинки уже у нас, например скачаны по ссылке. */
+export async function creativeFrom(files: Buffer[], m: { spot: CreativeInput['spot']; text: string; about: string; title: string }, p: string) {
+  if (!aiReady()) throw new UserError('Creative analysis is not switched on yet: it needs a Claude key on the server');
+  const frames = await Promise.all(files.map(async b => { const i = await sharp(b, { limitInputPixels: 40_000_000 }).metadata().catch(() => { throw new UserError('This link does not lead to a picture. Use JPG, PNG or WebP'); }); return { w: i.width, h: i.height }; }));
+  return save(p, files, { ...m, video: false, frames }, await getProfile(p), false);
+}
 export async function demoCreative(p = PROJECT) { await getProfile(p); const d = DEMO_CREATIVE; return save(p, [await readFile(path.resolve(d.file))], { ...d.input, about: '', title: d.title }, DEMO_PROFILE, true); }
 
 /** Разбор из очереди. Кадры уже лежат в папке анализа. */
