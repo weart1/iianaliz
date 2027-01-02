@@ -40,7 +40,7 @@ for t,n,v,p in J['EV']:
     elif n=='chord':
         for i,f in enumerate((146.83,220,369.99,554.37,659.26)): add(bell(f,3.2,.12,.02),t+i*.03,.12*v,-.5+i*.25,.9)
 sfx=dry.copy();swet=wet.copy();dry[:]=0;wet[:]=0
-# подложка: 16 тактов по 2,25 с, тёплые аккорды и мягкий пульс
+# подложка: 18 тактов по 2,25 с, тёплые аккорды и мягкий пульс
 bar=2.25;CH=[(146.83,220,277.18,329.63,369.99),(123.47,185,220,277.18,329.63),(98,196,246.94,293.66,369.99),(110,220,246.94,329.63,369.99)]
 def pad(f,d):
     t=T(d);y=np.zeros((2,len(t)))
@@ -49,13 +49,13 @@ def pad(f,d):
             ff=f*(1+dt*(1 if c else -1));ph=rng.uniform(0,6.28)
             for h in range(1,7): y[c]+=np.sin(2*np.pi*ff*h*t+ph*h)/h**2.1
     return y*np.minimum(t/.9,1)**1.5*np.minimum((d-t)/1.3,1).clip(0)**1.5
-for b in range(8):
+for b in range(9):
     for i,f in enumerate(CH[b%4]): add(pad(f,bar*2+1.3),b*bar*2,.0085*(1.5 if i==0 else 1),0,.5)
-for s in range(int(36/(bar/8))):
-    t=s*bar/8;B=int(t/(bar*2))%4;act=np.interp(t,[0,3,12.5,13,33.3,34],[.35,.6,.7,1,1,.25]);f=CH[B][[1,3,4,2,3,1,4,2][s%8]]*2;add(bell(f,.9,.08,.006),t,.03*act*(1.25 if s%4==0 else .85),.45*np.sin(s*1.7),.7)
-for b in range(int(36/(bar/4))):
+for s in range(int(40.5/(bar/8))):
+    t=s*bar/8;B=int(t/(bar*2))%4;act=np.interp(t,[0,3,12.5,13,37.8,38.5],[.35,.6,.7,1,1,.25]);f=CH[B][[1,3,4,2,3,1,4,2][s%8]]*2;add(bell(f,.9,.08,.006),t,.03*act*(1.25 if s%4==0 else .85),.45*np.sin(s*1.7),.7)
+for b in range(int(40.5/(bar/4))):
     t=b*bar/4
-    if 12.9<t<33.3:
+    if 12.9<t<37.8:
         x=T(.28);add(np.sin(2*np.pi*(47*x+1.6*(1-np.exp(-x*38))))*np.exp(-x*13)*np.minimum(x/.003,1),t,.1 if b%2==0 else .05,0,.05)
         add(band(2400,7000,13000)*np.exp(-T(.05)*120),t+bar/8,.016,.2,.2)
 # реверберация
